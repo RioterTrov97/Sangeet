@@ -1,7 +1,7 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import type { ReactNode } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import Animated, { Extrapolation, interpolate, useAnimatedReaction, useAnimatedStyle, useDerivedValue, useSharedValue, withTiming, type SharedValue } from 'react-native-reanimated';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -124,10 +124,17 @@ export function SectionTitle({ title, action, onAction, first }: { title: string
 }
 
 /** Square (or round) artwork with a title and one caption line. */
-export function Card({ art, title, subtitle, size = 140, round, onPress, onLongPress, label }: { art: ArtworkModel[]; title: string; subtitle?: string; size?: number; round?: boolean; onPress: () => void; /** Opens the item's action sheet. */ onLongPress?: () => void; label?: string }) {
+export function Card({ art, title, subtitle, size = 140, round, onPress, onLongPress, label, busy }: { art: ArtworkModel[]; title: string; subtitle?: string; size?: number; round?: boolean; onPress: () => void; /** Opens the item's action sheet. */ onLongPress?: () => void; label?: string; /** Shows a spinner over the artwork while the tap is being handled. */ busy?: boolean }) {
   return (
     <Pressable onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ width: size }} accessibilityRole="button" accessibilityLabel={label ?? [title, subtitle].filter(Boolean).join(', ')}>
-      <Artwork art={art} size={size} round={round} />
+      <View>
+        <Artwork art={art} size={size} round={round} />
+        {busy ? (
+          <View style={[styles.cardBusy, round && { borderRadius: size / 2 }]}>
+            <ActivityIndicator color="#fff" />
+          </View>
+        ) : null}
+      </View>
       <Text style={[styles.cardTitle, round && styles.center]} numberOfLines={1}>
         {title}
       </Text>
@@ -151,6 +158,7 @@ const styles = StyleSheet.create((theme, rt) => ({
   tabClip: { position: 'absolute', left: 0, right: 0, zIndex: 11, overflow: 'hidden' },
   tabTitleRow: { height: TAB_TITLE_H, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
   tabBar: { height: TAB_BAR_H, justifyContent: 'center', paddingBottom: 12 },
+  cardBusy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.45)', borderRadius: 4 },
   hairline: { position: 'absolute', left: 0, right: 0, bottom: 0, height: StyleSheet.hairlineWidth, backgroundColor: 'rgba(255,255,255,0.12)' },
   headerRow: { height: HEADER_ROW, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
   headerTitle: { flex: 1, color: theme.colors.text, ...theme.typography.heading },

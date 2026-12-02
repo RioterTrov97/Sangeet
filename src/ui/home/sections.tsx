@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { FlashList } from '@shopify/flash-list';
-import { LayoutAnimation, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, LayoutAnimation, Pressable, Text, View } from 'react-native';
 import { router } from 'expo-router';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -21,6 +21,7 @@ import { Card, SectionTitle } from '../Layout';
 import { Shelf } from '../Shelf';
 import { Skeleton } from '../States';
 import { TrackRow } from '../TrackRow';
+import { useBusy } from '../useBusy';
 import type { Personal } from './usePersonal';
 
 /** Logs a failed shelf once, then the shelf hides itself. */
@@ -177,12 +178,15 @@ function Mixes({ personal }: { personal: Personal }) {
         contentContainerStyle={styles.content}
         ItemSeparatorComponent={Gap}
         keyExtractor={(m) => m.id}
-        renderItem={({ item: m }) => (
-          <Card art={m.topTrack.artwork} size={140} title={`${m.name} Mix`} subtitle="Radio" onPress={() => void playTracks([m.topTrack], 0, { source: 'home-mix' })} label={`${m.name} Mix, radio`} onLongPress={() => trackSheet(m.topTrack)} />
-        )}
+        renderItem={({ item: m }) => <MixCard mix={m} />}
       />
     </View>
   );
+}
+
+function MixCard({ mix: m }: { mix: { id: string; name: string; topTrack: Track } }) {
+  const [busy, run] = useBusy();
+  return <Card art={m.topTrack.artwork} size={140} title={`${m.name} Mix`} subtitle="Radio" busy={busy} onPress={() => run(() => playTracks([m.topTrack], 0, { source: 'home-mix' }))} label={`${m.name} Mix, radio`} onLongPress={() => trackSheet(m.topTrack)} />;
 }
 
 const LIKED_SHOWN = 15;
@@ -204,13 +208,14 @@ function LibraryShelves() {
 /** Full-width "Your Supermix" card: plays the account's supermix playlist from the start, radio continuing after it. */
 export function SupermixButton({ playlist }: { playlist: Playlist }) {
   const { theme } = useUnistyles();
+  const [busy, run] = useBusy();
   return (
-    <Pressable style={({ pressed }) => [styles.supermix, pressed && styles.pressed]} onPress={() => void playEntry(playlist)} accessibilityRole="button" accessibilityLabel="Play your Supermix, endless mix made for you">
+    <Pressable style={({ pressed }) => [styles.supermix, (pressed || busy) && styles.pressed]} onPress={() => run(() => playEntry(playlist))} accessibilityRole="button" accessibilityState={{ busy }} accessibilityLabel="Play your Supermix, endless mix made for you">
       <View style={styles.supermixText}>
         <Text style={styles.supermixTitle}>Your Supermix</Text>
-        <Text style={styles.supermixSub}>Endless mix made for you</Text>
+        <Text style={styles.supermixSub}>{busy ? 'Loading your mix…' : 'Endless mix made for you'}</Text>
       </View>
-      <Icon name="play.fill" size={20} tintColor={theme.colors.accent} />
+      {busy ? <ActivityIndicator color={theme.colors.accent} /> : <Icon name="play.fill" size={20} tintColor={theme.colors.accent} />}
     </Pressable>
   );
 }

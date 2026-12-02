@@ -2,7 +2,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { Icon } from './Icon';
 import { memo, useEffect, useMemo, useState } from 'react';
-import { Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { autoCachedTracks, useAutoCache } from '../downloads/autoCache';
@@ -25,6 +25,7 @@ import { AvatarMenu } from './AvatarMenu';
 import { useFloatingInset } from './floating';
 import { itemSubtitle } from './itemText';
 import { Screen, TabHeader, useTabTop } from './Layout';
+import { useBusy } from './useBusy';
 import { MoreButton } from './MoreButton';
 import { openItem } from './nav';
 import { PlaylistCover } from './PlaylistCover';
@@ -372,14 +373,15 @@ function EntryArt({ entry, size }: { entry: Entry; size: number }) {
 function PlayCircle({ entry }: { entry: Entry }) {
   const source = entrySource(entry);
   const state = usePlayerStore((s) => (s.source === source ? (s.status === 'playing' || s.status === 'buffering' ? 2 : 1) : 0));
+  const [busy, run] = useBusy();
   return (
     <Pressable
       style={styles.playCircle}
       hitSlop={6}
-      onPress={() => (state ? void togglePlay() : void playEntry(entry))}
+      onPress={() => (state ? void togglePlay() : run(() => playEntry(entry)))}
       accessibilityRole="button"
       accessibilityLabel={state === 2 ? `Pause ${entryTitle(entry)}` : `Play ${entryTitle(entry)}`}>
-      <Icon name={state === 2 ? 'pause.fill' : 'play.fill'} size={16} tintColor="#000" />
+      {busy ? <ActivityIndicator size="small" color="#000" /> : <Icon name={state === 2 ? 'pause.fill' : 'play.fill'} size={16} tintColor="#000" />}
     </Pressable>
   );
 }
