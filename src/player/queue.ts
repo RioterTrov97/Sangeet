@@ -170,6 +170,7 @@ async function ensureLoop(): Promise<void> {
     if (intent.cancelledSince(token)) return log('queue', 'start loop cancelled (user/system pause)');
   }
   logWarn('queue', 'player never started');
+  setPlayerState({ starting: false });
 }
 
 /** `startAt`: seconds to seek to once audio starts (queue handover from another device). */
@@ -361,6 +362,7 @@ export const togglePlay = async () => {
   if (away && s.queue[s.index]?.id === away.id && s.status !== 'playing') {
     // Play on a song the native player is not on (its item failed). Offline and not saved: wait again; else load it now.
     if (isOffline() && !isAvailableOffline(away.id)) return waitForNetwork(away.id, s.index, s.position, true);
+    setPlayerState({ starting: true });
     await ensureProxyAlive();
     return void reloadAudioAt(s.position, true);
   }
@@ -369,6 +371,7 @@ export const togglePlay = async () => {
     return TrackPlayer.pause();
   }
   intent.request();
+  setPlayerState({ starting: true });
   await ensureProxyAlive(); // after a long pause the proxy socket may be gone; saved songs are served through it too
   void ensurePlaying();
 };

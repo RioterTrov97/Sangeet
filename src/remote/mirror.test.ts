@@ -9,7 +9,7 @@ import type { PlayerStoreState } from '../player/store';
 import type { Track } from '../youtube/models';
 
 const mk = (id: string, dur = 200): Track => ({ kind: 'track', id, title: `T ${id}`, artists: [{ name: 'A' }], artwork: [], durationSec: dur });
-const base: PlayerStoreState = { queue: [mk('a'), mk('b')], index: 0, original: null, shuffle: false, repeat: 'off', status: 'playing', position: 0, duration: 0, userAdded: [], loadingRadio: false };
+const base: PlayerStoreState = { queue: [mk('a'), mk('b')], index: 0, original: null, shuffle: false, repeat: 'off', status: 'playing', position: 0, duration: 0, userAdded: [], loadingRadio: false, starting: false };
 
 describe('song-time seek mapping (Blinding Lights 22.6 s, Despacito 21.1 s video offsets)', () => {
   it('music mode: song seconds are the player timeline', () => expect(toPlayingTime(100, false, 22.6, 300)).toBe(100));

@@ -9,7 +9,7 @@ import type { Track } from '../youtube/models';
 const flush = () => new Promise((r) => setTimeout(r, 0));
 const mk = (id: string): Track => ({ kind: 'track', id, title: `T ${id}`, artists: [{ name: 'Artist' }], artwork: [{ url: `https://i/${id}.jpg` }], durationSec: 100 });
 
-const idle: PlayerStoreState = { queue: [], index: 0, original: null, shuffle: false, repeat: 'off', status: 'idle', position: 0, duration: 0, userAdded: [], loadingRadio: false };
+const idle: PlayerStoreState = { queue: [], index: 0, original: null, shuffle: false, repeat: 'off', status: 'idle', position: 0, duration: 0, userAdded: [], loadingRadio: false, starting: false };
 const snap = (over: Partial<TvSnapshot> = {}): TvSnapshot => ({ track: null, position: 0, duration: 0, status: 'idle', queue: [], index: 0, mode: 'audio', shuffle: false, repeat: 'off', ...over });
 
 /** In-memory "TCP": a dialer wired straight to a RemoteServer. */
