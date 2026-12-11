@@ -25,6 +25,8 @@ export type PlayerStoreState = {
   userAdded: string[];
   /** True while a radio fetch is running. */
   loadingRadio: boolean;
+  /** True from a play tap until playback runs, pauses or fails: the spinner shows at once, without the buffering delay. */
+  starting: boolean;
 };
 
 export const usePlayerStore = create<PlayerStoreState>(() => ({
@@ -40,10 +42,14 @@ export const usePlayerStore = create<PlayerStoreState>(() => ({
   sourceName: undefined,
   userAdded: [],
   loadingRadio: false,
+  starting: false,
 }));
 
 export const playerState = () => usePlayerStore.getState();
-export const setPlayerState = (p: Partial<PlayerStoreState>) => usePlayerStore.setState(p);
+export const setPlayerState = (p: Partial<PlayerStoreState>) => {
+  const settled = p.status === 'playing' || p.status === 'paused' || p.status === 'idle';
+  usePlayerStore.setState(settled ? { starting: false, ...p } : p);
+};
 
 export function useNowPlaying() {
   return usePlayerStore(
@@ -60,6 +66,7 @@ export function useNowPlaying() {
 /** True once the current song has been loading for a moment: a brief buffering between songs does not flash a spinner. */
 export function useLoading(delayMs = 300): boolean {
   const buffering = usePlayerStore((s) => s.status === 'buffering' && !!s.queue[s.index]);
+  const starting = usePlayerStore((s) => s.starting && !!s.queue[s.index]);
   const [late, setLate] = useState(false);
   useEffect(() => {
     if (!buffering) return;
@@ -69,7 +76,7 @@ export function useLoading(delayMs = 300): boolean {
       setLate(false); // buffering ended (or restarted): the next stretch waits again
     };
   }, [buffering, delayMs]);
-  return buffering && late;
+  return starting || (buffering && late);
 }
 
 export function useProgress() {
