@@ -1,6 +1,6 @@
 {
   "name": "sangeet",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "main": "index.ts",
   "dependencies": {
     "@expo-google-fonts/figtree": "^0.4.1",

@@ -1,5 +1,11 @@
 # sangeet
 
+## 0.3.2
+
+### Patch Changes
+
+- 2d6060c: Tapping play on the mini player or the full player right after opening the app now shows the loading spinner at once.
+
 ## 0.3.1
 
 ### Patch Changes
