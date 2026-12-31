@@ -1,5 +1,5 @@
-// Standalone check of RangePlan and HlsPlaylist (no test target exists for native modules):
-//   swiftc ios/RangePlan.swift ios/HlsPlaylist.swift tests/main.swift -o /tmp/range_plan_check && /tmp/range_plan_check
+// Standalone check of RangePlan, HlsPlaylist and AacMux (no test target exists for native modules):
+//   swiftc ios/RangePlan.swift ios/HlsPlaylist.swift ios/AacMux.swift tests/main.swift -o /tmp/range_plan_check && /tmp/range_plan_check
 // Mirror the cases in android/.../RangePlan.kt if you change either.
 import Foundation
 
@@ -45,5 +45,23 @@ try! Data(ftyp + moov + sidx).write(to: webm)
 check(HlsPlaylist.fromFile(webm, uri: "abc") == nil, "webm has no playlist")
 try! Data(ftyp + moov).write(to: tmp)
 check(HlsPlaylist.fromFile(tmp, uri: "abc") == nil, "no sidx -> nil")
+
+// AacMux: three made-up ADTS segments (ID3 first); size and checksum must equal the Kotlin twin's output for the same input.
+func adts(_ n: Int) -> Data {
+  var o: [UInt8] = [0x49, 0x44, 0x33, 4, 0, 0, 0, 0, 0, 2, 1, 1]
+  for i in 0..<10 {
+    let len = 27 + i
+    o += [0xFF, 0xF1, 0x50, UInt8(0x80 | (len >> 11)), UInt8(len >> 3), UInt8(((len & 7) << 5) | 31), 0xFC]
+    for k in 0..<(20 + i) { o.append(UInt8(truncatingIfNeeded: n * 31 + i + k)) }
+  }
+  return Data(o)
+}
+let joined = AacMux.mux([adts(0), adts(1), adts(2)]) ?? Data()
+check(joined.count == 1816 && joined.reduce(5381) { ($0 * 33 + Int($1)) & 0xFFFF_FFFF } == 2_758_859_400, "joined song equals the Kotlin output")
+check(AacMux.mux([adts(0), Data([1, 2, 3, 4, 5, 6, 7, 8])]) == nil, "not AAC -> nil")
+try! joined.write(to: tmp)
+check(AacMux.made(tmp) && !AacMux.made(webm), "knows its own files")
+check(HlsPlaylist.fromFile(tmp, uri: "abc")?.components(separatedBy: "#EXT-X-BYTERANGE").count == 4, "joined song has three segments")
+check(HlsPlaylist.ofSegments([7, 3.5]) { "/s/a/\($0).aac" }.contains("#EXTINF:3.50000,\n/s/a/1.aac\n#EXT-X-ENDLIST"), "segment playlist")
 print(failed == 0 ? "ok" : "\(failed) failed")
 exit(failed == 0 ? 0 : 1)

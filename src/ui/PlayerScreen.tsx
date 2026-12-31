@@ -26,7 +26,8 @@ import { PlainLyrics } from './PlainLyrics';
 import { OutputButton } from '../remote/DeviceButton';
 import { setTvQuality, setTvSide, useRemote, watchTvVideo } from '../remote/phone';
 import { applyQuality } from '../video/quality';
-import { AUDIO_LABEL, AUDIO_QUALITIES, VIDEO_LABEL, videoOptions } from '../youtube/formats';
+import { AUDIO_LABEL, audioChoice, audioOptions, VIDEO_LABEL, videoOptions } from '../youtube/formats';
+import { highQualitySeen } from '../youtube/resolver/quality';
 import { useQuality } from '../youtube/resolver/qualitySettings';
 import { sideOfLayout } from '../player/layout';
 import { OnTvStrip } from './OnTvStrip';
@@ -98,6 +99,16 @@ function GlassCircle({ name, label, onPress, color = '#fff', size = 40 }: { name
   return (
     <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={label} hitSlop={6}>
       <GlassCircleFace name={name} color={color} size={size} />
+    </Pressable>
+  );
+}
+
+/** One of the four plain icons under the playback controls; while on, it takes the song's colour. */
+function BottomButton({ name, active, color, label, onPress }: { name: SFSymbol; active: boolean; color: string; label: string; onPress: () => void }) {
+  const { accent } = usePalette();
+  return (
+    <Pressable onPress={onPress} style={styles.bottomItem} accessibilityRole="button" accessibilityLabel={label} accessibilityState={{ selected: active }}>
+      <Icon name={name} size={25} weight="semibold" tintColor={active ? accent : color} />
     </Pressable>
   );
 }
@@ -175,6 +186,7 @@ function PlayerContent() {
         : dl?.state === 'failed'
           ? [{ id: 'retrydl', label: 'Retry download', icon: 'arrow.clockwise', onPress: () => retryDownload(track.id) }]
           : [{ id: 'dl', label: dl ? 'Downloading…' : 'Download', icon: 'arrow.down.circle', onPress: () => void (!dl && downloadTracks([track])) }];
+    const audio = audioOptions(highQualitySeen());
     openActionSheet({
       header: { title: track.title, subtitle: artist, art: track.artwork },
       actions: [
@@ -182,7 +194,7 @@ function PlayerContent() {
         ...(local ? [] : download),
         ...(local ? [] : [{ id: 'share', label: 'Share', icon: 'square.and.arrow.up' as const, onPress: () => void Share.share({ message: link }) }]),
         ...(local ? [] : [{ id: 'vq', label: 'Video quality', icon: 'play.rectangle' as const, sub: { title: 'Video quality', actions: videoOptions('ios', undefined).map((v) => ({ id: `vq:${v}`, label: VIDEO_LABEL[v], icon: 'play.rectangle' as const, checked: quality.video === v, onPress: qualityPick('video', v) })) } }]),
-        ...(local ? [] : [{ id: 'aq', label: 'Audio quality', icon: 'waveform' as const, sub: { title: 'Audio quality', actions: AUDIO_QUALITIES.map((a) => ({ id: `aq:${a}`, label: AUDIO_LABEL[a], icon: 'waveform' as const, checked: quality.audio === a, onPress: qualityPick('audio', a) })) } }]),
+        ...(local ? [] : [{ id: 'aq', label: 'Audio quality', icon: 'waveform' as const, sub: { title: 'Audio quality', actions: audio.map((a) => ({ id: `aq:${a}`, label: AUDIO_LABEL[a], icon: 'waveform' as const, checked: audioChoice(quality.audio, audio) === a, onPress: qualityPick('audio', a) })) } }]),
         ...(videoId && !remote && mode !== 'video' && !isCarPlayConnected() ? [{ id: 'wv', label: 'Watch video', icon: 'play.rectangle.fill' as const, onPress: () => void watchVideo(track) }] : []),
         ...(remote && tvVideoId !== null && tvSide !== 'video' ? [{ id: 'wvtv', label: 'Watch video on TV', icon: 'play.rectangle.fill' as const, onPress: () => watchTvVideo() }] : []),
         ...(canChooseVideo(track) ? [{ id: 'cv', label: 'Choose video', icon: 'play.rectangle.on.rectangle' as const, onPress: () => openVideoPicker(track) }] : []),
@@ -264,11 +276,11 @@ function PlayerContent() {
         <IconButton name="forward.fill" size={38} color={fg.text} label="Next" onPress={() => { tap(); void skipNext(); }} />
       </View>
 
-      <View style={styles.secondary}>
-        <IconButton name="quote.bubble" size={22} active={view === 'lyrics'} color={view === 'lyrics' ? palette.accent : fg.text} label="Lyrics" onPress={() => pick(view === 'lyrics' ? 'song' : 'lyrics')} />
-        <IconButton name="shuffle" size={22} color={shuffle ? palette.accent : fg.text} active={shuffle} label={shuffle ? 'Shuffle on' : 'Shuffle off'} onPress={() => void setShuffle(!shuffle)} />
-        <IconButton name={repeat === 'one' ? 'repeat.1' : 'repeat'} size={22} color={repeat !== 'off' ? palette.accent : fg.text} active={repeat !== 'off'} label={`Repeat ${repeat}`} onPress={() => void setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off')} />
-        <OutputButton size={26} tint={fg.text} activeTint={palette.accent} />
+      <View style={styles.bottom}>
+        <BottomButton name={view === 'lyrics' ? 'quote.bubble.fill' : 'quote.bubble'} active={view === 'lyrics'} color={fg.text} label="Lyrics" onPress={() => pick(view === 'lyrics' ? 'song' : 'lyrics')} />
+        <BottomButton name="shuffle" active={shuffle} color={fg.text} label={shuffle ? 'Shuffle on' : 'Shuffle off'} onPress={() => { tap(); void setShuffle(!shuffle); }} />
+        <BottomButton name={repeat === 'one' ? 'repeat.1' : 'repeat'} active={repeat !== 'off'} color={fg.text} label={`Repeat ${repeat}`} onPress={() => { tap(); void setRepeat(repeat === 'off' ? 'all' : repeat === 'all' ? 'one' : 'off'); }} />
+        <OutputButton size={29} bold tint={fg.text} activeTint={palette.accent} style={styles.bottomItem} />
       </View>
       <ActionSheetHost scope="player" />
     </SheetScreen>
@@ -293,5 +305,6 @@ const styles = StyleSheet.create((theme) => ({
   seek: { paddingHorizontal: theme.spacing.xl, marginTop: theme.spacing.sm },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly', paddingHorizontal: theme.spacing.xl, marginTop: theme.spacing.md },
   play: { width: 76, height: 76, borderRadius: 38, alignItems: 'center', justifyContent: 'center' },
-  secondary: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: theme.spacing.xxl, marginTop: theme.spacing.xl + 4 },
+  bottom: { flexDirection: 'row', paddingHorizontal: theme.spacing.md, marginTop: theme.spacing.lg },
+  bottomItem: { flex: 1, height: 48, alignItems: 'center', justifyContent: 'center' },
 }));

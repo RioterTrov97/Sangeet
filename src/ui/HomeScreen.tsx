@@ -1,38 +1,38 @@
-import { useFloatingInset } from './floating';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useAuth } from '../auth/store';
 import { useAutoCache } from '../downloads/autoCache';
 import { useDownloads } from '../downloads/manager';
 import { useIsOffline } from '../downloads/net';
-import { playSong } from './playSong';
-import type { Album, MusicItem, Playlist, Shelf as ShelfModel, Track } from '../youtube/models';
-import { pickMoods } from '../home/discover';
-import { accountFeed, dedupeInto, filterFeed, findSupermix, homeOrder, itemKey, mergeReleases, mixQuickPicks, ytQuickPicks } from '../home/layout';
+import { genreTiles, moodBlocks, moodChips, moodLook, type MoodBlock } from '../home/discover';
+import { accountFeed, dedupeInto, DISCOVER_ORDER, filterFeed, findSupermix, homeOrder, itemKey, mergeReleases, quickSongs, splitReleases, ytQuickPicks, type HomeRowId } from '../home/layout';
 import { boostLiked } from '../home/personalize';
-import { logWarn } from '../util/log';
-import type { Mood } from '../youtube/api';
 import { mergeHistory } from '../player/history';
-import { deviceRegion, useExplore, useHome, useHomeMore, useMoods, useYtHistory } from '../youtube/queries';
-import { Artwork } from './Artwork';
-import { itemSubtitle, itemTitle } from './itemText';
-import { Screen, TabHeader, useTabTop } from './Layout';
+import { logWarn } from '../util/log';
+import { getJson, setJson } from '../util/storage';
+import type { Mood } from '../youtube/api';
+import type { Album, Artist, Shelf as ShelfModel } from '../youtube/models';
+import { deviceRegion, useArtistSongs, useExplore, useHome, useHomeMore, useMoodPage, useMoods, useYtHistory } from '../youtube/queries';
+import { queryClient } from '../youtube/queryClient';
 import { AvatarMenu, HistoryButton } from './AvatarMenu';
 import { Chip } from './Controls';
-import { openItem } from './nav';
-import { AnimatedFlashList, useScrollY } from './scroll';
-import { Shelf } from './Shelf';
-import { QuickPages } from './home/QuickPages';
-import { HomeSection, SupermixButton, type HomeContent, type SectionId } from './home/sections';
-import { usePersonal } from './home/usePersonal';
+import { useFloatingInset } from './floating';
 import { isOfflineRow, OfflineRowView, offlineRows, type OfflineRow } from './home/OfflineHome';
-
-import { ErrorState, Skeleton } from './States';
-
-const EMPTY_CONTENT: HomeContent = { topSongs: [], newReleases: [], videos: [], recent: [], exclude: new Set(), loading: true };
+import { MoodBlockView } from './home/mood';
+import { ShelfSkeleton, SongsSkeleton } from './home/parts';
+import { HomeSection, type HomeContent, type SectionId } from './home/sections';
+import { usePersonal } from './home/usePersonal';
+import { useRememberPlaces } from './home/usePlaces';
+import { Screen, TabHeader, TintedBackground, useTabTop } from './Layout';
+import { mix } from './palette/color';
+import { tileColor } from './palette/tiles';
+import { AnimatedFlashList, useScrollY, type ScrollTarget } from './scroll';
+import { Shelf } from './Shelf';
+import { EmptyState, ErrorState } from './States';
 
 export function greeting(hour = new Date().getHours()): string {
   if (hour < 5) return 'Good night';
@@ -41,146 +41,180 @@ export function greeting(hour = new Date().getHours()): string {
   return 'Good evening';
 }
 
-type Row = OfflineRow | { type: 'quick'; items: MusicItem[]; signedIn: boolean } | { type: 'supermix'; playlist: Playlist } | { type: 'banner'; kind: 'expired' } | { type: 'shelf'; shelf: ShelfModel } | { type: 'skeleton' } | { type: 'section'; id: SectionId; seed?: Track; mood?: Mood; key: string };
+/** What the top button row has selected. */
+type Tab = 'foryou' | 'discover' | Mood;
 
-function QuickTile({ item }: { item: MusicItem }) {
-  const sub = item.kind === 'track' || item.kind === 'artist' ? itemSubtitle(item) : undefined;
-  return (
-    <Pressable
-      style={({ pressed }) => [styles.tile, pressed && styles.tilePressed]}
-      onPress={() => (item.kind === 'track' ? playSong([item], 0, { source: 'home-quick' }) : openItem(item))}
-      accessibilityRole="button"
-      accessibilityLabel={[itemTitle(item), sub].filter(Boolean).join(', ')}>
-      <Artwork art={item.artwork} size={56} style={styles.tileArt} round={item.kind === 'artist'} />
-      <View style={styles.tileBody}>
-        <Text style={styles.tileText} numberOfLines={sub ? 1 : 2}>
-          {itemTitle(item)}
-        </Text>
-        {sub ? (
-          <Text style={styles.tileSub} numberOfLines={1}>
-            {sub}
-          </Text>
-        ) : null}
-      </View>
-    </Pressable>
-  );
-}
+type Row = OfflineRow | { type: 'banner' } | { type: 'section'; id: SectionId } | { type: 'shelf'; shelf: ShelfModel } | { type: 'mood'; mood: Mood; shelves: ShelfModel[]; block: MoodBlock } | { type: 'moodLoading' } | { type: 'moodFailed' } | { type: 'moodEmpty' };
+
+const rowKey = (r: Row, i: number): string => {
+  switch (r.type) {
+    case 'shelf': return `s-${r.shelf.title}-${i}`;
+    case 'section': return `sec-${r.id}`;
+    case 'mood': return `mood-${r.mood.params}-${r.block.kind}-${i}`;
+    case 'offlineSong': return r.key;
+    case 'offlineHead': return `h-${r.title}`;
+    default: return r.type;
+  }
+};
+
+const moodColor = (m: Mood) => moodLook(m.title).color ?? tileColor(m.title, m.color);
+
+const SIGN_IN_HIDDEN = 'home.signInCardHidden';
+const NO_ARTISTS: Artist[] = [];
+/** Followed artists whose songs join Quick picks without an account (one request each, cached 12 h). */
+const SONG_ARTISTS = 6;
 
 export function HomeScreen() {
+  useRememberPlaces();
   const floatInset = useFloatingInset();
-  const { data, isLoading, isError, refetch } = useHome();
-  // Spinner only for a pull: the launch refresh of the cached Home must not open the refresh control (on iOS it pushes the list down, then slides it back up).
-  const [pulling, setPulling] = useState(false);
-  const pullRefresh = () => {
-    setPulling(true);
-    void refetch().finally(() => setPulling(false));
-  };
-  const { scrollY, onScroll } = useScrollY();
   const offline = useIsOffline();
   const signedIn = useAuth((s) => s.status === 'signedIn');
   const expired = useAuth((s) => s.status === 'expired');
   const dlRev = useDownloads((s) => s.rev);
   const savedBytes = useAutoCache((s) => s.bytes);
+  const [tab, setTab] = useState<Tab>('foryou');
+  const mood = typeof tab === 'object' ? tab : undefined;
+  const [signInHidden, setSignInHidden] = useState(() => !!getJson<boolean>(SIGN_IN_HIDDEN));
+
+  const home = useHome();
+  const { data } = home;
+  const more = useHomeMore(!!data && !offline);
+  const explore = useExplore();
+  const ex = explore.data;
   const personal = usePersonal();
   const remoteHistory = useYtHistory().data;
-  const explore = useExplore();
+  const pickedArtists = useMemo(() => (signedIn || offline ? NO_ARTISTS : personal.followed.slice(0, SONG_ARTISTS)), [signedIn, offline, personal.followed]);
+  const artistSongs = useArtistSongs(pickedArtists);
   const moodTiles = useMoods().data;
-  const moods = useMemo(() => pickMoods(moodTiles, deviceRegion(), 3), [moodTiles]);
-  const more = useHomeMore(!!data && !offline);
+  const moods = useMemo(() => moodChips(moodTiles, deviceRegion()), [moodTiles]);
+  const moodPage = useMoodPage(mood?.params, !offline);
   useEffect(() => {
     if (more.isError) logWarn('home', `home continuation failed, no more shelves: ${more.error instanceof Error ? more.error.message : more.error}`);
   }, [more.isError, more.error]);
-  const ex = explore.data;
-  const { rows, content } = useMemo<{ rows: Row[]; content: HomeContent }>(() => {
-    if (offline) return { rows: offlineRows(), content: EMPTY_CONTENT };
-    if (!data && isError && explore.isError) return { rows: [], content: EMPTY_CONTENT };
-    const banner: Row[] = expired ? [{ type: 'banner', kind: 'expired' }] : [];
+
+  const { content, feed } = useMemo<{ content: HomeContent; feed: ShelfModel[] }>(() => {
     const liked = personal.liked;
-    const topSongs = boostLiked(ex?.topSongs ?? [], liked, 3).slice(0, 10);
-    const top3 = new Set(topSongs.slice(0, 3).map(itemKey));
-    const quick = mixQuickPicks({
-      yt: ytQuickPicks(data),
-      trending: [...(ex?.topSongs ?? []), ...(ex?.videos ?? [])],
-      personalised: personal.personalised,
-      recent: personal.recent,
+    const yt = ytQuickPicks(data);
+    const loading = !ex && !explore.isError;
+    // Wait for the feed the songs come from rather than showing others first and swapping them.
+    const quickLoading = signedIn ? home.isLoading : loading && !personal.personalised;
+    const quick = quickLoading ? { title: '', tracks: [] } : quickSongs({
+      yt,
+      popular: [...(ex?.topSongs ?? []), ...(ex?.videos ?? [])],
+      recent: signedIn && remoteHistory?.length ? mergeHistory(personal.recent, remoteHistory, 20) : personal.recent,
       top: personal.artists.map((a) => a.topTrack),
-      followed: personal.followed,
-      avoid: top3,
+      followed: artistSongs,
       signedIn,
+      personalised: personal.personalised,
     });
-    // Everything shown so far; later shelves drop repeats (kept as-is when too little would remain).
-    const seen = new Set<string>([...quick.map(itemKey), ...top3]);
-    const recentSrc = signedIn && remoteHistory?.length ? mergeHistory(personal.recent, remoteHistory, 20) : personal.recent;
-    const recent = personal.personalised || (signedIn && recentSrc.length >= 2) ? dedupeInto(recentSrc, seen, { min: 4 }) : [];
-    const releases = mergeReleases(boostLiked(ex?.newAlbums?.length || ex?.newSingles?.length ? (ex?.newAlbums ?? []) : (ex?.newReleases ?? []).filter((i): i is Album => i.kind === 'album'), liked, 3), boostLiked(ex?.newSingles ?? [], liked, 3));
-    const videos = dedupeInto(ex?.videos ?? [], seen, { min: 3 });
-    for (const r of releases) seen.add(itemKey(r));
-    const exclude = new Set(seen);
-    const content: HomeContent = { topSongs, newReleases: releases, videos, recent, exclude, loading: !ex && !explore.isError };
-    const sec = (id: SectionId, seed?: Track, mood?: Mood): Row => ({ type: 'section', id, seed, mood, key: `${id}-${seed?.id ?? mood?.title ?? ''}` });
+    const exclude = new Set(quick.tracks.map(itemKey));
     const fullFeed = data ? [...data, ...more.shelves.filter((m) => !data.some((d) => d.title === m.title))] : [];
     const account = signedIn ? accountFeed(fullFeed) : undefined;
-    const feedShelves = account ? account.shelves : data ? filterFeed(fullFeed, new Set(seen), ['Quick picks']) : [];
     const supermix = signedIn ? findSupermix(fullFeed) : undefined;
-    const rows: Row[] = [...banner];
-    if (quick.length) rows.push({ type: 'quick', items: quick, signedIn: signedIn && ytQuickPicks(data).length > 0 });
-    else if (isLoading) rows.push({ type: 'skeleton' });
-    for (const id of homeOrder(personal.personalised, personal.followed.length > 0, signedIn)) {
-      if (id === 'quick') continue;
-      if (id === 'supermix') supermix && rows.push({ type: 'supermix', playlist: supermix });
-      else if (id === 'account') feedShelves.forEach((shelf) => rows.push({ type: 'shelf', shelf }));
-      else if (id === 'library') rows.push(sec('library'));
-      else if (id === 'recent') (personal.personalised || signedIn) && recent.length >= 2 && !account?.hideRecent && rows.push(sec('recent'));
-      else if (id === 'because') personal.personalised && personal.seeds.forEach((t) => rows.push(sec('because', t)));
-      else if (id === 'mixes') personal.personalised && !account?.hideMixes && rows.push(sec('mixes'));
-      else if (id === 'artists') (personal.personalised || personal.followed.length) && rows.push(sec('artists'));
-      else if (id === 'mood') moods.slice(0, 3).forEach((m) => rows.push(sec('mood', undefined, m)));
-      else if (id === 'feed') !signedIn && feedShelves.forEach((shelf) => rows.push({ type: 'shelf', shelf }));
-      else rows.push(sec(id));
+    const albums = ex?.newAlbums?.length || ex?.newSingles?.length ? (ex?.newAlbums ?? []) : (ex?.newReleases ?? []).filter((i): i is Album => i.kind === 'album');
+    const split = splitReleases(boostLiked(albums, liked, 3), boostLiked(ex?.newSingles ?? [], liked, 3));
+    const releases = { spotlight: split.spotlight, moreReleases: split.rest };
+    const content: HomeContent = {
+      signedIn,
+      personal,
+      quick,
+      hero: supermix ? { kind: 'supermix', playlist: supermix } : personal.personalised && personal.artists.length ? { kind: 'artist', artist: personal.artists[0] } : undefined,
+      listenAgain: account?.listenAgain ?? [],
+      mixes: account?.mixes ?? [],
+      topSongs: boostLiked(ex?.topSongs ?? [], liked, 3).slice(0, 10),
+      newReleases: mergeReleases(boostLiked(albums, liked, 3), boostLiked(ex?.newSingles ?? [], liked, 3)),
+      ...releases,
+      genres: genreTiles(moodTiles, deviceRegion()),
+      discover: tab === 'discover',
+      videos: dedupeInto(ex?.videos ?? [], new Set(), { max: 10 }),
+      exclude,
+      quickLoading,
+      loading,
+    };
+    return { content, feed: account ? account.shelves : filterFeed(fullFeed, new Set(exclude), ['Quick picks']) };
+  }, [data, home.isLoading, signedIn, personal, artistSongs, explore.isError, ex, more.shelves, remoteHistory, moodTiles, tab]);
+
+  const followed = personal.followed.length > 0;
+  const order = useMemo(() => homeOrder({ signedIn, personalised: personal.personalised, followed }), [signedIn, personal.personalised, followed]);
+  const failed = home.isError && explore.isError && !data && !ex;
+  const rows = useMemo<Row[]>(() => {
+    if (offline) return offlineRows();
+    const banner: Row[] = expired ? [{ type: 'banner' }] : [];
+    if (mood) {
+      const shelves = moodPage.data;
+      if (!shelves) return [...banner, { type: moodPage.isError ? 'moodFailed' : 'moodLoading' }];
+      if (!shelves.length) return [...banner, { type: 'moodEmpty' }];
+      return [...banner, ...moodBlocks(moodLook(mood.title).songs, shelves).map((block): Row => ({ type: 'mood', mood, shelves, block }))];
     }
-    return { rows, content };
+    if (failed) return [];
+    if (tab === 'discover') return [...banner, ...DISCOVER_ORDER.map((id): Row => ({ type: 'section', id }))];
+    const shown = order.filter((id) => id !== 'signin' || (!signInHidden && !expired));
+    return [...banner, ...shown.flatMap((id: HomeRowId): Row[] => (id === 'feed' ? feed.map((shelf) => ({ type: 'shelf', shelf })) : [{ type: 'section', id }]))];
+    // dlRev / savedBytes: the offline rows read the downloads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data, isLoading, offline, expired, signedIn, dlRev, savedBytes, personal, isError, explore.isError, ex, moods, more.shelves, remoteHistory]);
-  const topInset = useTabTop(!offline); // offline: no For you / Discover bar, so no room for it
-  const [tab, setTab] = useState<'foryou' | 'discover'>('foryou');
-  const shown = useMemo(() => (offline ? rows : rows.filter((r) => (r.type === 'section' && DISCOVER.has(r.id) ? tab === 'discover' : r.type === 'shelf' || r.type === 'quick' || r.type === 'supermix' || r.type === 'section' || r.type === 'skeleton' ? tab === 'foryou' : true))), [rows, tab, offline]);
+  }, [offline, dlRev, savedBytes, expired, mood, moodPage.data, moodPage.isError, failed, tab, order, feed, signInHidden]);
+
+  const { scrollY, onScroll } = useScrollY();
+  /** The mood's colour behind the header; it leaves with the first scroll so rows stay easy to read. */
+  const tintFade = useAnimatedStyle(() => ({ opacity: interpolate(scrollY.value, [0, 260], [1, 0], Extrapolation.CLAMP) }));
+  const list = useRef<ScrollTarget>(null);
+  const pick = (next: Tab) => {
+    setTab(next);
+    list.current?.scrollToOffset({ offset: 0, animated: false });
+  };
+
+  const refresh = (): Promise<unknown> => {
+    if (mood) return Promise.all([moodPage.refetch(), queryClient.invalidateQueries({ queryKey: ['yt', 'mood-songs', mood.params] })]);
+    return failed ? Promise.all([home.refetch(), explore.refetch()]) : tab === 'discover' ? explore.refetch() : home.refetch();
+  };
+  // Spinner only for a pull: the launch refresh of the cached Home must not open the refresh control (on iOS it pushes the list down, then slides it back up).
+  const [pulling, setPulling] = useState(false);
+  const pullRefresh = () => {
+    setPulling(true);
+    void refresh().finally(() => setPulling(false));
+  };
+  const hideSignIn = () => {
+    setSignInHidden(true);
+    setJson(SIGN_IN_HIDDEN, true);
+  };
+  const paging = !offline && tab === 'foryou' && order.includes('feed') && more.hasNextPage && !more.isFetchingNextPage;
+
+  const renderRow = (row: Row) => {
+    if (isOfflineRow(row)) return <OfflineRowView row={row} />;
+    switch (row.type) {
+      case 'banner': return <Banner />;
+      case 'section': return <HomeSection id={row.id} content={content} onDiscover={() => pick('discover')} onDismissSignIn={hideSignIn} />;
+      case 'shelf': return <Shelf title={row.shelf.title} items={row.shelf.items} source="home" />;
+      case 'mood': return <MoodBlockView mood={row.mood} color={moodColor(row.mood)} shelves={row.shelves} block={row.block} />;
+      case 'moodLoading': return <View><SongsSkeleton /><ShelfSkeleton /></View>;
+      case 'moodFailed': return <ErrorState message={`Could not load ${mood?.title ?? 'this mood'}`} onRetry={() => void refresh()} />;
+      case 'moodEmpty': return <EmptyState title="Nothing here" body="This mood has no music right now." />;
+    }
+  };
+
+  const topInset = useTabTop(!offline); // offline: no button row, so no room for it
   return (
-    <Screen top="under">
+    <Screen top="under" glow={!mood}>
+      {mood && !offline ? (
+        <Animated.View style={[StyleSheet.absoluteFill, tintFade]} pointerEvents="none">
+          <TintedBackground color={mix(moodColor(mood), '#121212', 0.45)} height={420} />
+        </Animated.View>
+      ) : null}
       <AnimatedFlashList
-        data={shown}
+        ref={list}
+        data={rows}
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={[styles.content, { paddingTop: topInset, paddingBottom: floatInset }]}
+        contentContainerStyle={{ paddingTop: topInset, paddingBottom: floatInset }}
         refreshing={pulling}
         onRefresh={pullRefresh}
-        onEndReached={() => more.hasNextPage && !more.isFetchingNextPage && void more.fetchNextPage()}
+        onEndReached={() => paging && void more.fetchNextPage()}
         onEndReachedThreshold={1.5}
-        keyExtractor={(r: Row, i: number) => (r.type === 'shelf' ? `s-${r.shelf.title}-${i}` : r.type === 'section' ? `sec-${r.key}` : r.type === 'offlineSong' ? r.key : r.type === 'offlineHead' ? `h-${r.title}` : r.type)}
-        getItemType={(r: Row) => (r.type === 'section' ? `section-${r.id}` : r.type === 'quick' && r.signedIn ? 'quickPaged' : r.type)}
-        ListEmptyComponent={isError && explore.isError ? <ErrorState message="Could not load Home" onRetry={() => void refetch()} /> : null}
-        renderItem={({ item }: { item: Row }) =>
-          isOfflineRow(item) ? (
-            <OfflineRowView row={item} />
-          ) : item.type === 'banner' ? (
-            <Banner kind={item.kind} />
-          ) : item.type === 'quick' && item.signedIn ? (
-            <QuickPages items={item.items} />
-          ) : item.type === 'supermix' ? (
-            <SupermixButton playlist={item.playlist} />
-          ) : item.type === 'quick' ? (
-            <View style={styles.grid}>
-              {item.items.map((it) => (
-                <QuickTile key={`${it.kind}-${it.id}`} item={it} />
-              ))}
-            </View>
-          ) : item.type === 'section' ? (
-            <HomeSection id={item.id} personal={personal} content={content} seed={item.seed} mood={item.mood} />
-          ) : item.type === 'shelf' ? (
-            <Shelf title={item.shelf.title} items={item.shelf.items} source="home" />
-          ) : (
-            <HomeSkeleton />
-          )
-        }
+        keyExtractor={rowKey}
+        getItemType={(r: Row) => (r.type === 'section' ? `section-${r.id}` : r.type === 'mood' ? `mood-${r.block.kind}-${r.block.kind === 'shelf' ? r.block.style : ''}` : r.type)}
+        extraData={content}
+        ListEmptyComponent={failed ? <ErrorState message="Could not load Home" onRetry={() => void refresh()} /> : null}
+        renderItem={({ item }: { item: Row }) => renderRow(item)}
       />
       <TabHeader
         title={greeting()}
@@ -189,10 +223,15 @@ export function HomeScreen() {
         right={<HistoryButton />}
         bar={
           offline ? undefined : (
-            <View style={styles.chips}>
-              <Chip label="For you" selected={tab === 'foryou'} onPress={() => setTab('foryou')} />
-              <Chip label="Discover" selected={tab === 'discover'} onPress={() => setTab('discover')} />
-            </View>
+            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+              <Chip label="For you" selected={tab === 'foryou'} onPress={() => pick('foryou')} />
+              <Chip label="Discover" selected={tab === 'discover'} onPress={() => pick('discover')} />
+              {moods.length ? <View style={styles.divider} /> : null}
+              {moods.map((m) => {
+                const on = mood?.title === m.title;
+                return <Chip key={m.title} label={m.title} selected={on} onPress={() => pick(on ? 'foryou' : m)} />;
+              })}
+            </ScrollView>
           )
         }
       />
@@ -200,7 +239,7 @@ export function HomeScreen() {
   );
 }
 
-function Banner(_: { kind: 'expired' }) {
+function Banner() {
   return (
     <Pressable style={[styles.banner, styles.bannerWarn]} onPress={() => router.push('/signin')} accessibilityRole="button" accessibilityLabel="Session expired, sign in again">
       <Text style={styles.bannerTitle}>Session expired, sign in again</Text>
@@ -209,43 +248,11 @@ function Banner(_: { kind: 'expired' }) {
   );
 }
 
-function HomeSkeleton() {
-  return (
-    <View>
-      <View style={styles.grid}>
-        {Array.from({ length: 8 }, (_, i) => (
-          <Skeleton key={i} width="48.5%" height={56} radius={4} />
-        ))}
-      </View>
-      <View style={styles.skelShelf}>
-        <Skeleton width={160} height={22} />
-        <View style={styles.skelCards}>
-          {[0, 1, 2].map((i) => (
-            <Skeleton key={i} width={140} height={140} />
-          ))}
-        </View>
-      </View>
-    </View>
-  );
-}
-
-/** Home sections that belong to Discover (the trending / charts side); everything else is For you. */
-const DISCOVER: ReadonlySet<string> = new Set(['topSongs', 'newReleases', 'videos', 'popularArtists', 'charts', 'mood']);
-
 const styles = StyleSheet.create((theme) => ({
-  chips: { flexDirection: 'row', gap: theme.spacing.sm, paddingHorizontal: theme.spacing.lg },
-  content: { paddingBottom: theme.spacing.xl },
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, paddingHorizontal: theme.spacing.lg },
-  tile: { width: '48.5%', height: 56, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, backgroundColor: theme.colors.surfaceElevated, borderRadius: theme.radii.sm, overflow: 'hidden' },
-  tilePressed: { opacity: 0.7 },
-  tileArt: { borderRadius: 0 },
-  tileBody: { flex: 1, paddingRight: theme.spacing.sm, justifyContent: 'center' },
-  tileText: { color: theme.colors.text, ...theme.typography.caption, fontFamily: theme.typography.heading.fontFamily },
-  tileSub: { color: theme.colors.textSecondary, ...theme.typography.caption, fontSize: 11, marginTop: 1 },
-  banner: { marginHorizontal: theme.spacing.lg, marginBottom: theme.spacing.md, padding: theme.spacing.lg, borderRadius: theme.radii.sm, backgroundColor: theme.colors.surfaceElevated, gap: 2 },
+  chips: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, paddingHorizontal: theme.spacing.lg },
+  divider: { width: 1, height: 20, backgroundColor: '#4A4A4A' },
+  banner: { marginHorizontal: theme.spacing.lg, marginBottom: theme.spacing.md, padding: theme.spacing.lg, borderRadius: theme.radii.lg, backgroundColor: theme.colors.surfaceElevated, gap: 2 },
   bannerWarn: { borderWidth: 1, borderColor: theme.colors.error },
   bannerTitle: { color: theme.colors.text, ...theme.typography.heading },
   bannerBody: { color: theme.colors.textSecondary, ...theme.typography.body },
-  skelShelf: { padding: theme.spacing.lg, gap: theme.spacing.md },
-  skelCards: { flexDirection: 'row', gap: theme.spacing.md },
 }));

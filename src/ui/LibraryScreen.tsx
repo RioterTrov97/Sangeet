@@ -1,18 +1,18 @@
-import { LinearGradient } from 'expo-linear-gradient';
 import { router } from 'expo-router';
 import { Icon } from './Icon';
-import { memo, useEffect, useMemo, useState } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
-import { autoCachedTracks, useAutoCache } from '../downloads/autoCache';
-import { downloadedTracks, useDownloads } from '../downloads/manager';
+import type { DownloadGroup } from '../downloads/manager';
+import { downloadsShown } from '../downloads/view';
 import { libraryItems, normalizeSort, playedAtMaps, SORT_OPTIONS, sortEntries, sortLabel, sortSongs, type Sortable, type SortKey } from '../library/items';
 import { usePins } from '../library/pins';
 import { useLocalSongs, localTracks } from '../local';
 import { importSongsFromFiles } from '../local/import';
 import { searchLibrary } from '../library/search';
 import { createLocalPlaylist, lastPlayedBySource, useLibraryStore, type LocalPlaylist, type SavedItem } from '../library/store';
+import { hasMixes, onMixesChange } from '../mixes';
 import { playTracks, togglePlay } from '../player';
 import { getHistory, getPlays, onHistoryChange } from '../player/history';
 import { usePlayerStore } from '../player/store';
@@ -26,8 +26,12 @@ import { useFloatingInset } from './floating';
 import { itemSubtitle } from './itemText';
 import { Screen, TabHeader, useTabTop } from './Layout';
 import { useBusy } from './useBusy';
+import { MixTile } from './mixes/MixTile';
 import { MoreButton } from './MoreButton';
 import { openItem } from './nav';
+import { LikedTile } from './LikedTile';
+import { DownloadGroupRow, useDownloadsData } from './DownloadRows';
+import { SearchField } from './SearchField';
 import { PlaylistCover } from './PlaylistCover';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { openActionSheet } from './sheet';
@@ -36,6 +40,8 @@ import { openSpotifyImport } from './SpotifyImport';
 import { EmptyState } from './States';
 import { TrackRow } from './TrackRow';
 import { DEVICE } from '../local/wording';
+
+export { LikedTile } from './LikedTile';
 
 type Filter = 'songs' | 'downloads' | 'playlists' | 'albums' | 'artists';
 const FILTERS: { key: Filter | null; label: string }[] = [
@@ -53,21 +59,14 @@ type Row =
   | { type: 'header'; title: string; sub?: string }
   | { type: 'playbar'; tracks: Track[]; source: string; name: string }
   | { type: 'song'; track: Track; list: Track[]; source: string }
-  | { type: 'note'; text: string };
+  | { type: 'mixes' }
+  | { type: 'dlgroup'; group: DownloadGroup; first?: Track };
 
 type Meta = Sortable & { entry: Entry; sub: string };
 
 const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? '' : 's'}`;
 
 export const newPlaylist = () => Alert.prompt('New playlist', 'Give it a name', (n) => n?.trim() && createLocalPlaylist(n), 'plain-text', '');
-
-export function LikedTile({ size, count }: { size: number; count: number }) {
-  return (
-    <LinearGradient colors={['#4500F5', '#8E8CF5']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={[styles.likedArt, { width: size, height: size }]}>
-      <Icon name="heart.fill" size={size * 0.4} tintColor="#fff" accessibilityLabel={`${count} liked songs`} />
-    </LinearGradient>
-  );
-}
 
 const subtitleOf = (e: Entry, likedCount: number, dl: { manual: number; auto: number }, deviceCount: number): string => {
   switch (e.kind) {
@@ -93,9 +92,9 @@ export function LibraryScreen() {
   const playlists = useLibraryStore((s) => s.playlists);
   const likedSongs = useLibraryStore((s) => s.liked);
   const pins = usePins((s) => s.keys);
-  const dlRev = useDownloads((s) => s.rev);
-  const autoIds = useAutoCache((s) => s.ids);
+  const downloaded = useDownloadsData();
   const deviceSongs = useLocalSongs((s) => s.songs);
+  const mixes = useSyncExternalStore(onMixesChange, hasMixes);
   const [histRev, setHistRev] = useState(0);
   useEffect(() => onHistoryChange(() => setHistRev((n) => n + 1)), []);
   const [searching, setSearching] = useState(false);
@@ -108,8 +107,8 @@ export function LibraryScreen() {
   const savePrefs = (g: boolean, s: SortKey) => setJson(PREFS, { grid: g, sort: s });
 
   const rows = useMemo<Row[]>(() => {
-    const manual = downloadedTracks();
-    const autoN = autoCachedTracks().length;
+    const { songs: manual, auto } = downloaded;
+    const autoN = auto.length;
     const likedCount = likedSongs.length;
     const deviceCount = Object.keys(deviceSongs).length;
     const history = getHistory();
@@ -144,8 +143,22 @@ export function LibraryScreen() {
     const localMeta = (list: LocalPlaylist[]) => list.map((pl) => meta({ kind: 'local', pl }, pl.createdAt, pl.count));
     const section = (title: string, list: Row[]): Row[] => (list.length ? [{ type: 'header', title }, ...list] : []);
 
+    if (filter === 'downloads') {
+      // Same content as the Downloads page (its All view); a search stays within what is on this device.
+      const shown = downloadsShown(downloaded, 'all', q);
+      const byId = new Map(manual.map((t) => [t.id, t]));
+      const song = (list: Track[]) => list.map((track) => ({ type: 'song' as const, track, list, source: 'downloads' }));
+      const all = [...manual, ...auto];
+      return [
+        ...(all.length && !q ? [{ type: 'playbar' as const, tracks: all, source: 'downloads', name: 'Downloads' }] : []),
+        ...section('Playlists and albums', shown.groups.map((group) => ({ type: 'dlgroup' as const, group, first: byId.get(group.trackIds[0]) }))),
+        ...section('Songs', song(shown.songs)),
+        ...section('Saved automatically', song(shown.auto)),
+      ];
+    }
+
     if (q) {
-      const r = searchLibrary(q, { liked: likedSongs, downloads: manual, local: localTracks(), saved: libraryItems(null, saved, history, 'recent'), playlists });
+      const r = searchLibrary(q, { liked: likedSongs, downloads: [...manual, ...auto], local: localTracks(), saved: libraryItems(null, saved, history, 'recent'), playlists });
       const byId = new Map(playlists.map((p) => [p.id, p]));
       const songs = sortSongs(r.songs, sort);
       return [
@@ -161,31 +174,24 @@ export function LibraryScreen() {
       if (!songs.length) return [];
       return [{ type: 'playbar', tracks: songs, source: 'liked', name: 'Liked Songs' }, ...songs.map((track) => ({ type: 'song' as const, track, list: songs, source: 'liked' }))];
     }
-    if (filter === 'downloads') {
-      const auto = autoCachedTracks();
-      const all = [...manual, ...auto];
-      if (!all.length) return [];
-      const out: Row[] = [];
-      if (all.length) out.push({ type: 'playbar', tracks: all, source: 'downloads', name: 'Downloads' });
-      out.push({ type: 'header', title: 'Downloaded', sub: manual.length ? plural(manual.length, 'song') : undefined });
-      if (!manual.length) out.push({ type: 'note', text: 'Songs, albums and playlists you download show up here.' });
-      else out.push(...manual.map((track) => ({ type: 'song' as const, track, list: all, source: 'downloads' })));
-      if (auto.length) out.push({ type: 'header', title: 'Saved automatically', sub: plural(auto.length, 'song') }, ...auto.map((track) => ({ type: 'song' as const, track, list: all, source: 'downloads' })));
-      return out;
-    }
-
     const savedOf = (kind: SavedItem['kind']) => saved.filter((x) => x.kind === kind);
     const liked = meta({ kind: 'liked' }, 0, likedCount);
     const downloads = meta({ kind: 'downloads' }, 0, manual.length + autoN);
     const device = meta({ kind: 'device' }, 0, deviceCount);
     let list: Meta[];
-    if (filter === 'playlists') list = [liked, ...localMeta(playlists), ...savedMeta(savedOf('playlist'))];
+    // The built-in tiles appear once they hold something.
+    const likedTile = likedCount ? [liked] : [];
+    const tiles = [...likedTile, ...(manual.length + autoN ? [downloads] : []), ...(deviceCount ? [device] : [])];
+    if (filter === 'playlists') list = [...likedTile, ...localMeta(playlists), ...savedMeta(savedOf('playlist'))];
     else if (filter === 'albums') list = savedMeta(libraryItems('albums', savedOf('album'), history, 'recent'));
     else if (filter === 'artists') list = savedMeta(libraryItems('artists', savedOf('artist'), history, 'recent'));
-    else list = [liked, downloads, device, ...localMeta(playlists), ...savedMeta(saved)];
-    return toRows(list);
+    else list = [...tiles, ...localMeta(playlists), ...savedMeta(saved)];
+    const out = toRows(list);
+    // Under Liked Songs while the built-in tiles lead the list, else at the top.
+    if (!filter && mixes) out.splice(atTop && likedCount ? out.findIndex((r) => r.type === 'entry' && r.entry.kind === 'liked') + 1 : 0, 0, { type: 'mixes' });
+    return out;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [filter, saved, savedAt, sort, playlists, dlRev, autoIds, deviceSongs, q, likedSongs, pins, histRev]);
+  }, [filter, saved, savedAt, sort, playlists, downloaded, deviceSongs, q, likedSongs, pins, histRev, mixes]);
 
   const showGrid = grid && !q && filter !== 'songs' && filter !== 'downloads';
   const closeSearch = () => {
@@ -235,26 +241,7 @@ export function LibraryScreen() {
         bar={
           searching ? (
             <View style={styles.searchRow}>
-              <View style={styles.inputWrap}>
-                <Icon name="magnifyingglass" size={16} tintColor={theme.colors.textSecondary} />
-                <TextInput
-                  style={styles.input}
-                  value={query}
-                  onChangeText={setQuery}
-                  autoFocus
-                  placeholder="Search your library"
-                  placeholderTextColor={theme.colors.textSecondary}
-                  returnKeyType="search"
-                  autoCapitalize="none"
-                  autoCorrect={false}
-                  accessibilityLabel="Search your library"
-                />
-                {query ? (
-                  <Pressable hitSlop={10} onPress={() => setQuery('')} accessibilityRole="button" accessibilityLabel="Clear search">
-                    <Icon name="xmark.circle.fill" size={16} tintColor={theme.colors.textTertiary} />
-                  </Pressable>
-                ) : null}
-              </View>
+              <SearchField value={query} onChange={setQuery} placeholder={filter === 'downloads' ? 'Search downloads' : 'Search your library'} autoFocus />
               <Pressable hitSlop={8} onPress={closeSearch} accessibilityRole="button" accessibilityLabel="Cancel search">
                 <Text style={styles.cancel}>Cancel</Text>
               </Pressable>
@@ -305,11 +292,13 @@ export function LibraryScreen() {
         renderItem={({ item: r }: { item: Row }) => <RowView row={r} grid={showGrid} />}
         ListEmptyComponent={
           q ? (
-            <EmptyState icon="magnifyingglass" title={`No matches for "${q}"`} body={`Searches your liked songs, saved albums, playlists, artists, downloads and songs from this ${DEVICE}.`} />
+            <EmptyState icon="magnifyingglass" title={`No matches for "${q}"`} body={filter === 'downloads' ? 'Searches only what is saved on this device.' : `Searches your liked songs, saved albums, playlists, artists, downloads and songs from this ${DEVICE}.`} />
           ) : filter === 'songs' ? (
             <EmptyState art="rows" icon="heart.fill" tone="liked" title="Songs you like live here" body="Tap the heart on any song to save it here." action={{ label: 'Find something to like', onPress: goSearch }} />
           ) : filter === 'downloads' ? (
             <EmptyState art="rows" icon="arrow.down.circle" tone="downloads" title="No downloads yet" body="Download songs and albums to listen without a connection." action={{ label: 'Browse music', onPress: goSearch }} />
+          ) : filter === 'playlists' ? (
+            <EmptyState icon="music.note.list" title="No playlists yet" body="Make your own, or save playlists you find." action={{ label: 'New playlist', onPress: newPlaylist }} />
           ) : (
             <EmptyState icon="books.vertical" title="Your library is empty" body="Like songs and save albums, artists and playlists to find them here." action={{ label: 'Browse music', onPress: goSearch }} />
           )
@@ -334,6 +323,7 @@ const rowKey = (r: Row, i: number) => {
     case 'entry': return entryKey(r.entry);
     case 'song': return `s-${r.track.id}-${i}`;
     case 'header': return `h-${r.title}`;
+    case 'dlgroup': return `g-${r.group.kind}-${r.group.id}`;
     default: return `${r.type}-${i}`;
   }
 };
@@ -396,8 +386,30 @@ const RowView = memo(function RowView({ row, grid }: { row: Row; grid: boolean }
           {row.sub ? <Text style={styles.headerSub}>{row.sub}</Text> : null}
         </View>
       );
-    case 'note':
-      return <Text style={styles.note}>{row.text}</Text>;
+    case 'mixes': {
+      const sub = 'Made from what you play';
+      const open = () => router.push('/mixes');
+      if (grid)
+        return (
+          <Pressable style={styles.cell} onPress={open} accessibilityRole="button" accessibilityLabel={`Your Mixes, ${sub}`}>
+            <MixTile id="all" size={152} />
+            <Text style={styles.rowTitle} numberOfLines={1}>Your Mixes</Text>
+            <Text style={styles.rowSub} numberOfLines={1}>{sub}</Text>
+          </Pressable>
+        );
+      return (
+        <Pressable style={styles.row} onPress={open} accessibilityRole="button" accessibilityLabel={`Your Mixes, ${sub}`}>
+          <MixTile id="all" size={60} />
+          <View style={styles.text}>
+            <Text style={styles.rowTitle} numberOfLines={1}>Your Mixes</Text>
+            <Text style={styles.rowSub} numberOfLines={1}>{sub}</Text>
+          </View>
+          <Icon name="chevron.right" size={16} tintColor={theme.colors.textSecondary} style={styles.chevron} />
+        </Pressable>
+      );
+    }
+    case 'dlgroup':
+      return <DownloadGroupRow group={row.group} first={row.first} />;
     case 'song':
       return <TrackRow track={row.track} onPress={() => playSong(row.list, row.list.findIndex((t) => t.id === row.track.id), { source: row.source })} />;
     case 'playbar':
@@ -449,9 +461,8 @@ const RowView = memo(function RowView({ row, grid }: { row: Row; grid: boolean }
 });
 
 const styles = StyleSheet.create((theme) => ({
+  chevron: { marginRight: theme.spacing.md },
   searchRow: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
-  inputWrap: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, paddingHorizontal: theme.spacing.md, height: 40, borderRadius: theme.radii.full, backgroundColor: '#363636', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
-  input: { flex: 1, color: theme.colors.text, ...theme.typography.bodyLarge },
   cancel: { color: theme.colors.text, ...theme.typography.body },
   chips: { paddingHorizontal: theme.spacing.lg, alignItems: 'center', gap: theme.spacing.sm },
   toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
@@ -473,7 +484,6 @@ const styles = StyleSheet.create((theme) => ({
   headerRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.lg, paddingBottom: theme.spacing.sm },
   header: { color: theme.colors.text, ...theme.typography.title },
   headerSub: { color: theme.colors.textSecondary, ...theme.typography.body },
-  note: { color: theme.colors.textSecondary, ...theme.typography.body, paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.md },
   likedArt: { borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   playbar: { flexDirection: 'row', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
   bigPill: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing.sm, height: 44, borderRadius: 22, backgroundColor: theme.colors.surfaceElevated },

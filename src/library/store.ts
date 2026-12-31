@@ -5,6 +5,7 @@ import { migrateFromMmkv } from '../db/mmkvMigration';
 import * as repo from '../db/repo';
 import type { LocalPlaylist, SavedItem } from '../db/repo';
 import { log, logWarn } from '../util/log';
+import { showNotice } from '../util/notice';
 import { getJson, storage } from '../util/storage';
 import type { Artist, MusicItem, Track } from '../youtube/models';
 
@@ -78,6 +79,7 @@ export function toggleLike(track: Track): boolean {
       logWarn('library', `YT like sync failed, rolling back: ${e instanceof Error ? e.message : e}`);
       repo.setLiked(db, track, !on, 'local');
       refreshLibrary();
+      showNotice(on ? "Couldn't add it to your YouTube Music likes. Try again." : "Couldn't remove it from your YouTube Music likes. Try again.");
     });
   }
   return on;

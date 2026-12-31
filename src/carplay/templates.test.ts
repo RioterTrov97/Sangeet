@@ -120,12 +120,13 @@ describe('lists', () => {
     expect(rows(buildDownloads())[0].title).toBe('No downloads yet');
   });
 
-  it('Library offers albums/artists derived from history and disables them when empty', () => {
-    const empty = rows(buildLibrary({ liked: [], recentAlbums: [], recentArtists: [] }));
-    expect(empty.find((r) => r.id === 'open:library:albums').enabled).toBe(false);
+  it('Library offers albums/artists derived from history and hides what is empty', () => {
+    const none = buildLibrary({ liked: [], recentAlbums: [], recentArtists: [] });
+    expect(rows(none)).toEqual([]);
+    expect(none.emptyTitle).toBeTruthy();
     const full = rows(buildLibrary({ liked: tracks(2), recentAlbums: [{ id: 'a', name: 'A', artwork: art }], recentArtists: [{ id: 'b', name: 'B', artwork: art }] }));
     expect(full[0]).toMatchObject({ id: 'open:liked:all', loadTemplate: true });
-    expect(full.find((r) => r.id === 'open:library:albums').enabled).toBe(true);
+    expect(full.map((r) => r.id)).toEqual(['open:liked:all', 'open:library:albums', 'open:library:artists']);
   });
 
   it('Album template has Play/Shuffle rows then tracks', () => {

@@ -10,7 +10,8 @@ import { Image } from 'expo-image';
 import { useVideoPicker, videoThumb } from '../video/picker';
 import { usePalette } from '../ui/palette/store';
 import type { Track } from '../youtube/models';
-import { AUDIO_LABEL, AUDIO_QUALITIES, VIDEO_LABEL, videoOptions, type AudioQuality, type VideoQuality } from '../youtube/formats';
+import { AUDIO_LABEL, audioChoice, audioOptions, VIDEO_LABEL, videoOptions, type AudioQuality, type VideoQuality } from '../youtube/formats';
+import { highQualitySeen } from '../youtube/resolver/quality';
 import { decoderCaps, osName, useQuality } from '../youtube/resolver/qualitySettings';
 import { useStreamInfo } from '../youtube/resolver/streamInfo';
 import { applyQuality } from '../video/quality';
@@ -67,6 +68,8 @@ export function QualityPicker({ video, trackId, onClose }: { video: boolean; tra
   const a = useSlide();
   const q = useQuality();
   const playing = useStreamInfo((s) => (trackId ? s.byId[trackId] : undefined));
+  const audio = audioOptions(highQualitySeen());
+  const audioNow = audioChoice(q.audio, audio);
   const heights = videoOptions(osName(), decoderCaps(() => (StreamProxy as { decoderCaps?: () => never }).decoderCaps?.()));
   const row = (id: string, label: string, on: boolean, pick: () => void, sub?: string) => (
     <Focusable key={id} preferred={on} onPress={() => (pick(), onClose())} label={label} scale={1.03} style={st.opt} focusedStyle={st.optOn}>
@@ -86,7 +89,7 @@ export function QualityPicker({ video, trackId, onClose }: { video: boolean; tra
       <Text style={st.pickerTitle}>{video ? 'Video quality' : 'Audio quality'}</Text>
       {video
         ? heights.map((h: VideoQuality) => row(`v${h}`, VIDEO_LABEL[h], q.video === h, () => void applyQuality('video', h)))
-        : AUDIO_QUALITIES.map((m: AudioQuality) => row(`a${m}`, AUDIO_LABEL[m], q.audio === m, () => void applyQuality('audio', m), q.audio === m && playing ? `Playing ${playing}` : undefined))}
+        : audio.map((m: AudioQuality) => row(`a${m}`, AUDIO_LABEL[m], audioNow === m, () => void applyQuality('audio', m), audioNow === m && playing ? `Playing ${playing}` : undefined))}
     </Animated.View>
   );
 }

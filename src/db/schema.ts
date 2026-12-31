@@ -68,12 +68,46 @@ export const downloads = sqliteTable('downloads', {
   attempts: integer('attempts').notNull().default(0),
   /** Pinned items (explicit user downloads) are exempt from LRU cleanup. */
   pinned: integer('pinned').notNull().default(1),
-  /** The album/playlist the download was requested from (CarPlay groups by this). */
+  /** No longer used: see `downloadGroups`. */
   groupKind: text('group_kind'),
   groupId: text('group_id'),
   groupName: text('group_name'),
   lastPlayedAt: integer('last_played_at').notNull().default(0),
   updatedAt: integer('updated_at').notNull(),
 });
+
+/**
+ * Listening per song, local day and part of the day, kept for a year (db/plays.ts). `history` above only lists what started
+ * playing; this counts songs that were listened to, songs skipped, and the time.
+ */
+export const playDays = sqliteTable(
+  'play_days',
+  {
+    /** Local calendar day, in days since 1970-01-01. */
+    day: integer('day').notNull(),
+    /** 0 night, 1 morning, 2 afternoon, 3 evening. */
+    part: integer('part').notNull(),
+    trackId: text('track_id').notNull(),
+    /** First credited artist with an id. */
+    artistId: text('artist_id'),
+    plays: integer('plays').notNull().default(0),
+    skips: integer('skips').notNull().default(0),
+    seconds: integer('seconds').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.day, t.part, t.trackId] })],
+);
+
+/** What each download was asked for with: an album, a playlist, Liked Songs, a mix, or 'single' (on its own). A file goes when its last row does. */
+export const downloadGroups = sqliteTable(
+  'download_groups',
+  {
+    kind: text('kind').notNull(),
+    id: text('id').notNull(),
+    trackId: text('track_id').notNull(),
+    name: text('name').notNull(),
+    position: integer('position').notNull().default(0),
+  },
+  (t) => [primaryKey({ columns: [t.kind, t.id, t.trackId] }), index('download_groups_track').on(t.trackId)],
+);
 
 export const meta = sqliteTable('meta', { key: text('key').primaryKey(), value: text('value').notNull() });

@@ -8,8 +8,8 @@ import { queryClient } from './queryClient';
 import { contentLocale } from './contentLocale';
 import { homeCache } from './homeCache';
 import { latestReleases } from '../home/personalize';
-import { moodShelf } from '../home/discover';
-import { FALLBACK_MOODS, getAlbum, getCharts, getExplore, homeMorePage, type Mood, getUpNext, regionFromLocale, getArtist, getHome, getMoodPage, getMoods, getRecap, getRecapTracks, getYtHistory, getPlaylist, getSearchSuggestions, search, searchAll } from './api';
+import { moodSongs } from '../home/discover';
+import { FALLBACK_MOODS, getAlbum, getCharts, getExplore, homeMorePage, getUpNext, regionFromLocale, getArtist, getHome, getMoodPage, getMoods, getRecap, getRecapTracks, getYtHistory, getPlaylist, getSearchSuggestions, search, searchAll } from './api';
 import type { Album, Artist, MusicItem, Page, SearchType, Shelf, Track } from './models';
 
 /** Flattens a lazily-paged result into useInfiniteQuery plumbing. */
@@ -130,10 +130,33 @@ export const useCharts = (enabled = true) => {
   });
 };
 
-/** One shelf for a mood/genre tile (its first playlist carousels merged). */
-export function useMoodShelf(mood: Mood) {
-  const r = useMoodPage(mood.params);
-  return { ...r, shelf: r.data ? moodShelf(mood.title, r.data) : undefined } as { isLoading: boolean; isError: boolean; error: unknown; shelf: Shelf | undefined };
+/** Songs for a mood button on Home, once its page (`shelves`) is loaded: usually one extra request for the page's first playlist. */
+export const useMoodSongs = (params: string | undefined, shelves: Shelf[] | undefined) =>
+  useQuery({
+    queryKey: ['yt', 'mood-songs', params],
+    queryFn: () => moodSongs(shelves!, async (id) => (await getPlaylist(id)).tracks.items),
+    enabled: !!params && !!shelves,
+    staleTime: 6 * 3600_000,
+  });
+
+/** A few top songs of each artist (the artist page data, cached ~12h), for Home's Quick picks without an account. */
+export function useArtistSongs(artists: Artist[], per = 5): Track[] {
+  return useQueries({
+    queries: artists.map((a) => ({
+      queryKey: ['yt', 'artist-songs', a.id],
+      queryFn: async () => (await queryClient.fetchQuery({ queryKey: ['yt', 'artist', a.id], queryFn: () => getArtist(a.id), staleTime: 3600_000 })).topSongs.slice(0, per),
+      staleTime: 12 * 3600_000,
+      retry: false,
+    })),
+    combine: interleaveSongs,
+  });
+}
+/** One song per artist in turn. Module-level so `useQueries` keeps the result stable between renders. */
+function interleaveSongs(results: { data?: Track[] }[]): Track[] {
+  const lists = results.map((r) => r.data ?? []);
+  const out: Track[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (l[i]) out.push(l[i]);
+  return out;
 }
 
 /** YT Music Home continuation (infinite scroll). Not persisted; anonymous sessions may return nothing, which just ends the list. */

@@ -5,11 +5,12 @@ import { getDb } from '../db/client';
 import * as repo from '../db/repo';
 import type { DownloadRow } from '../db/repo';
 import { initLibrary, useLibraryStore } from '../library/store';
+import { setMixSettings } from '../mixes/settings';
 import { isLocalId } from '../local/id';
 import { AppState } from 'react-native';
 
 import StreamProxy from '../../modules/stream-proxy';
-import { resolver } from '../player/proxy';
+import { resolver, toNative } from '../player/proxy';
 import { pickArtwork } from '../youtube/mappers/common';
 import { log, logWarn } from '../util/log';
 import type { Track } from '../youtube/models';
@@ -26,10 +27,11 @@ import { downloadSettings, useDownloadSettings } from './settings';
  * we want one source of truth in SQLite.)
  */
 
-type DlState = { byId: Record<string, DownloadRow>; rev: number };
-export const useDownloads = create<DlState>(() => ({ byId: {}, rev: 0 }));
+type DlState = { byId: Record<string, DownloadRow>; groups: DownloadGroup[]; rev: number };
+export const useDownloads = create<DlState>(() => ({ byId: {}, groups: [], rev: 0 }));
 
-export type GroupInfo = { kind: 'album' | 'playlist' | 'liked'; id: string; name: string };
+export type DownloadGroup = { kind: string; id: string; name: string; trackIds: string[] };
+export type GroupInfo = { kind: 'album' | 'playlist' | 'liked' | 'mix'; id: string; name: string };
 
 const dir = () => new Directory(Paths.document, 'downloads');
 const audioFile = (id: string) => new File(dir(), `${id}.m4a`);
@@ -42,7 +44,7 @@ let queue: DownloadQueue | undefined;
 function refresh(): void {
   const byId: Record<string, DownloadRow> = {};
   for (const r of repo.allDownloads(getDb())) byId[r.trackId] = r;
-  useDownloads.setState((s) => ({ byId, rev: s.rev + 1 }));
+  useDownloads.setState((s) => ({ byId, groups: repo.downloadGroups(getDb()), rev: s.rev + 1 }));
 }
 
 let lastTick = 0;
@@ -114,6 +116,7 @@ async function runDownload(id: string, onProgress: (bytes: number, total: number
     try {
       return await new Promise<{ bytes: number }>((resolve, reject) => {
         waiters.set(id, { resolve, reject, onProgress });
+        if (s.segments && StreamProxy.saveSegments) return StreamProxy.saveSegments(id, toNative(s), stripFile(dest.uri));
         StreamProxy.bgDownloadStart(id, { url: s.url, headers: s.headers, userAgent: s.userAgent, total: s.contentLength, partPath: stripFile(partFile(id).uri), destPath: stripFile(dest.uri) });
       });
     } catch (e) {
@@ -267,6 +270,7 @@ export function downloadTracks(tracks: Track[], group?: GroupInfo, opts: { pinne
   tracks = tracks.filter((t) => !isLocalId(t.id)); // songs from this iPhone are already files on it
   const db = getDb();
   repo.upsertTracks(db, tracks);
+  repo.addToDownloadGroup(db, group ?? repo.SINGLE, tracks.map((t) => t.id));
   let n = 0;
   for (const t of tracks) {
     const cur = useDownloads.getState().byId[t.id];
@@ -281,9 +285,6 @@ export function downloadTracks(tracks: Track[], group?: GroupInfo, opts: { pinne
       state: 'queued',
       quality: downloadSettings().quality,
       pinned: opts.pinned === false ? 0 : 1,
-      groupKind: group?.kind ?? null,
-      groupId: group?.id ?? null,
-      groupName: group?.name ?? null,
       attempts: 0,
       error: null,
     });
@@ -300,15 +301,44 @@ export function retryDownload(id: string): void {
   queue!.retry(id);
 }
 
-export function removeDownload(id: string): void {
+/** Removes a song from this device, whatever it was downloaded with. */
+export const removeDownload = (id: string): void => removeFiles([id]);
+
+function removeFiles(ids: string[]): void {
   startDownloads();
-  queue!.remove(id);
-  deleteFiles(id);
-  repo.deleteDownload(getDb(), id);
+  for (const id of ids) {
+    queue!.remove(id);
+    deleteFiles(id);
+    repo.deleteDownload(getDb(), id);
+  }
   refresh();
 }
 
+/**
+ * Removes a downloaded playlist, album or mix. Songs another download still needs stay on the device; returns how many.
+ * When `tracks` were never downloaded as this group (each one on its own), their own downloads are removed instead.
+ */
+export function removeGroupDownload(group: Pick<GroupInfo, 'kind' | 'id'>, tracks: { id: string }[] = []): number {
+  startDownloads();
+  const db = getDb();
+  const mine = useDownloads.getState().groups.find((g) => g.kind === group.kind && g.id === group.id)?.trackIds;
+  const ids = mine ?? tracks.map((t) => t.id).filter((id) => getDownloadRow(id));
+  const free = mine ? repo.removeFromDownloadGroup(db, group.kind, group.id) : repo.removeFromDownloadGroup(db, repo.SINGLE.kind, repo.SINGLE.id, ids);
+  removeFiles(free);
+  return ids.length - free.length;
+}
+
+/** Makes a group hold exactly `tracks`: downloads the new ones, removes the ones that left (unless something else needs them). */
+export function syncGroupDownload(group: GroupInfo, tracks: Track[]): void {
+  startDownloads();
+  const keep = new Set(tracks.map((t) => t.id));
+  const left = (useDownloads.getState().groups.find((g) => g.kind === group.kind && g.id === group.id)?.trackIds ?? []).filter((id) => !keep.has(id));
+  if (left.length) removeFiles(repo.removeFromDownloadGroup(getDb(), group.kind, group.id, left));
+  downloadTracks(tracks, group);
+}
+
 export function removeAllDownloads(): void {
+  setMixSettings({ offline: [] }); // or a mix kept offline would come back
   startDownloads();
   for (const id of Object.keys(useDownloads.getState().byId)) {
     queue!.remove(id);
@@ -360,18 +390,25 @@ export function downloadedTracks(): Track[] {
   return repo.downloadedTracks(getDb()).filter((t) => localAudioUrl(t.id));
 }
 
-export type DownloadGroup = { kind: string; id: string; name: string; trackIds: string[] };
-export function downloadedGroups(): DownloadGroup[] {
-  const m = new Map<string, DownloadGroup>();
-  for (const r of Object.values(useDownloads.getState().byId)) {
-    if (r.state !== 'done' || !r.groupKind || !r.groupId || r.groupKind === 'liked') continue;
-    const k = `${r.groupKind}:${r.groupId}`;
-    const g = m.get(k) ?? { kind: r.groupKind, id: r.groupId, name: r.groupName ?? 'Downloaded', trackIds: [] };
-    g.trackIds.push(r.trackId);
-    m.set(k, g);
-  }
-  return [...m.values()];
+const done = (g: DownloadGroup): DownloadGroup => ({ ...g, trackIds: g.trackIds.filter(isDownloaded) });
+/** Downloaded albums and playlists (their finished songs, in order), for CarPlay, Android Auto and Home. */
+export const downloadedGroups = (): DownloadGroup[] => useDownloads.getState().groups.filter((g) => g.kind === 'album' || g.kind === 'playlist').map(done).filter((g) => g.trackIds.length);
+/** Same plus Liked Songs and mixes, for the Downloads page. */
+export const downloadedCollections = (): DownloadGroup[] => useDownloads.getState().groups.filter((g) => g.kind !== repo.SINGLE.kind).map(done).filter((g) => g.trackIds.length);
+/**
+ * Status of a playlist's, album's or mix's own download button. Songs that are here only because something else holds them do not count
+ * as its download: they would leave with the other one. Downloading it then keeps them, without loading them again.
+ */
+export function collectionStatus(group: Pick<GroupInfo, 'kind' | 'id'> | undefined, tracks: { id: string }[], s = useDownloads.getState()): { fraction: number; active: boolean; done: number; failed: number; total: number } {
+  if (!group) return { ...progressOf(tracks, s.byId), total: tracks.length };
+  const own = s.groups.find((g) => g.kind === group.kind && g.id === group.id)?.trackIds ?? [];
+  const singles = s.groups.find((g) => g.kind === repo.SINGLE.kind)?.trackIds ?? [];
+  const kept = new Set([...own, ...singles]);
+  return { ...progressOf(tracks.filter((t) => kept.has(t.id)), s.byId), total: tracks.length };
 }
+
+/** Songs downloaded on their own. */
+export const singleDownloadIds = (): Set<string> => new Set(useDownloads.getState().groups.find((g) => g.kind === repo.SINGLE.kind)?.trackIds);
 
 /** Aggregate progress 0..1 of the given tracks (done = 1), or undefined when none is queued/downloading. */
 export function progressOf(tracks: { id: string }[], byId = useDownloads.getState().byId): { fraction: number; active: boolean; done: number; failed: number } {

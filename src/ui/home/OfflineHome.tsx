@@ -106,7 +106,7 @@ const styles = StyleSheet.create((theme) => ({
   secondary: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: theme.spacing.lg, borderRadius: theme.radii.full, borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)' },
   secondaryText: { color: theme.colors.text, ...theme.typography.body, fontFamily: theme.typography.heading.fontFamily },
   pressed: { opacity: 0.7 },
-  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.md, paddingBottom: theme.spacing.xs },
+  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xl, paddingBottom: theme.spacing.md },
   headTitle: { color: theme.colors.text, ...theme.typography.title },
   seeAll: { color: theme.colors.textSecondary, ...theme.typography.body },
 }));

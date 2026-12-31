@@ -2,6 +2,13 @@ import Foundation
 
 /// Byte-range HLS playlist over a DASH fragmented m4a (pure, so tests/main.swift can compile it).
 enum HlsPlaylist {
+  /// Whole segment files, `uri(n)` each.
+  static func ofSegments(_ durations: [Double], uri: (Int) -> String) -> String {
+    var out = "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-TARGETDURATION:\(Int(ceil(durations.max() ?? 5)))\n#EXT-X-PLAYLIST-TYPE:VOD\n#EXT-X-INDEPENDENT-SEGMENTS\n"
+    for (i, d) in durations.enumerated() { out += "#EXTINF:\(String(format: "%.5f", d)),\n\(uri(i))\n" }
+    return out + "#EXT-X-ENDLIST\n"
+  }
+
   static func build(sidx d: Data, initStart: Int64, initEnd: Int64, indexEnd: Int64, uri: String) -> String? {
     let b = d.startIndex
     func u32(_ i: Int) -> Int64 { Int64(d[b + i]) << 24 | Int64(d[b + i + 1]) << 16 | Int64(d[b + i + 2]) << 8 | Int64(d[b + i + 3]) }

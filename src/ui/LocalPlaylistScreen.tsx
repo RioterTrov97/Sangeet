@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Alert, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { downloadTracks, progressOf, removeDownload, retryDownload, useDownloads } from '../downloads/manager';
+import { downloadTracks, collectionStatus, retryDownload, useDownloads } from '../downloads/manager';
 import { deleteLocalPlaylist, localPlaylistTracks, removeFromLocalPlaylist, renameLocalPlaylist, reorderLocalPlaylist, useLibraryStore } from '../library/store';
 import { playTracks } from '../player';
 import { playSong } from './playSong';
@@ -14,6 +14,7 @@ import { layout } from './theme';
 import { PlaylistCover } from './PlaylistCover';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { EmptyState } from './States';
+import { removeCollectionDownload } from './removeCollectionDownload';
 import { TrackRow } from './TrackRow';
 import { tap } from './haptic';
 import { confirmSheet } from './sheet';
@@ -28,10 +29,10 @@ export function LocalPlaylistScreen() {
   const rev = useLibraryStore((s) => s.playlistsRev);
   const tracks = useMemo(() => (meta ? localPlaylistTracks(id) : []), [id, meta, rev]); // eslint-disable-line react-hooks/exhaustive-deps
   const [edit, setEdit] = useState(false);
-  const byId = useDownloads((s) => s.byId);
-  const dl = { ...progressOf(tracks, byId), total: tracks.length };
+  const dl = collectionStatus({ kind: 'playlist', id: `local:${id}` }, tracks, useDownloads());
   if (!meta) return <Screen top="header"><Header title="" scrollY={scrollY} back /><EmptyState icon="music.note.list" title="Playlist not found" /></Screen>;
 
+  const group = { kind: 'playlist' as const, id: `local:${id}`, name: meta.name };
   const rename = () => Alert.prompt('Rename playlist', undefined, (n) => n?.trim() && renameLocalPlaylist(id, n), 'plain-text', meta.name);
   const remove = () =>
     confirmSheet({ title: `Delete "${meta.name}"?`, text: 'The songs stay in your library; only this playlist is removed.', label: 'Delete playlist', onConfirm: () => (deleteLocalPlaylist(id), router.back()) });
@@ -58,7 +59,7 @@ export function LocalPlaylistScreen() {
                 <IconButton name="pencil" size={22} label="Rename playlist" onPress={rename} />
                 <IconButton name={edit ? 'checkmark.circle.fill' : 'arrow.up.arrow.down'} size={22} active={edit} label={edit ? 'Done reordering' : 'Reorder songs'} onPress={() => setEdit(!edit)} />
                 <IconButton name="trash" size={22} label="Delete playlist" onPress={remove} />
-                <CollectionDownloadButton status={dl} label={meta.name} onDownload={() => downloadTracks(tracks, { kind: 'playlist', id: `local:${id}`, name: meta.name })} onRemove={() => tracks.forEach((t) => removeDownload(t.id))} onRetry={() => tracks.forEach((t) => retryDownload(t.id))} />
+                <CollectionDownloadButton status={dl} label={meta.name} onDownload={() => downloadTracks(tracks, group)} onRemove={() => removeCollectionDownload(group, tracks)} onRetry={() => tracks.forEach((t) => retryDownload(t.id))} />
               </View>
               <View style={styles.row}>
                 <IconButton name="shuffle" size={24} label="Shuffle" onPress={() => (tap(), play(true))} />

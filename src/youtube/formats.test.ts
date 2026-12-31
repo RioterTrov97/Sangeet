@@ -1,4 +1,4 @@
-import { describeAudio, effectiveQuality, selectAudio, selectVideo, type DecoderCaps, type FormatMeta, videoOptions } from './formats';
+import { audioChoice, audioOptions, describeAudio, effectiveQuality, selectAudio, selectVideo, type DecoderCaps, type FormatMeta, videoOptions } from './formats';
 
 const a = (itag: number, mime: string, bitrate: number): FormatMeta => ({ itag, mime_type: mime, bitrate });
 const AUDIO = [
@@ -14,6 +14,19 @@ const AVC = (h: number, itag: number) => v(itag, 'video/mp4; codecs="avc1.640028
 const VP9 = (h: number, itag: number) => v(itag, 'video/webm; codecs="vp9"', Math.round((h * 16) / 9), h);
 const AV1 = (h: number, itag: number) => v(itag, 'video/mp4; codecs="av01.0.12M.08"', Math.round((h * 16) / 9), h);
 const VIDEO = [AVC(360, 134), AVC(720, 136), AVC(1080, 137), VP9(1080, 248), VP9(2160, 313), AV1(2160, 701)];
+
+describe('audio choices', () => {
+  it('offers only choices that give another stream', () => {
+    const usual = AUDIO.filter((f) => f.itag !== 141);
+    const streams = (l: FormatMeta[], better: boolean) => audioOptions(better).map((q) => selectAudio(l, q, 'android')?.itag);
+    expect(streams(usual, false)).toEqual([140, 139]);
+    expect(streams(AUDIO, true)).toEqual([141, 140, 139]);
+  });
+  it('keeps settings of earlier versions meaningful', () => {
+    expect((['max', 'high', 'normal', 'saver'] as const).map((q) => audioChoice(q, audioOptions(false)))).toEqual(['max', 'max', 'max', 'saver']);
+    expect((['max', 'high', 'normal', 'saver'] as const).map((q) => audioChoice(q, audioOptions(true)))).toEqual(['max', 'normal', 'normal', 'saver']);
+  });
+});
 
 describe('selectAudio', () => {
   it('iOS only plays AAC: max is 141 when offered, else 140', () => {

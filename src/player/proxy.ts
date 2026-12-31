@@ -11,12 +11,6 @@ import { PersonalServerResolver } from '../youtube/resolver/PersonalServerResolv
 import { serverConfig, serverConfigured } from '../youtube/resolver/serverConfig';
 import type { ResolvedStream } from '../youtube/resolver/types';
 
-/**
- * Plain progressive-file path (`/v/<id>`) instead of the byte-range HLS playlist (`/v/<id>.m3u8`).
- * HLS gives startup independent of track length and exact durations; keep this flag as the fallback.
- */
-export const USE_HLS = Platform.OS === 'ios'; // Android (ExoPlayer) plays the progressive /v/<id> directly
-
 /** OnDevice (per-client circuit breakers) -> personal backup server (if configured) -> fail. */
 const device = new OnDeviceResolver();
 export const resolver = new ChainResolver({
@@ -43,7 +37,27 @@ const served = new Map<string, string[]>();
 let startPromise: Promise<number> | undefined;
 let currentPort = 0;
 
-function toNative(s: ResolvedStream) {
+/** Songs whose plain file was cut while in use and that now come in segments: the player still holds the old playlist and will leave them early. */
+const relaid = new Map<string, number>();
+const plain = new Set<string>();
+function noteLayout(videoId: string, s: ResolvedStream): void {
+  if (!s.segments) plain.add(videoId);
+  else if (plain.delete(videoId)) relaid.set(videoId, (s.durationMs ?? 0) / 1000);
+}
+/** The song's real length in seconds, once after it changed from a plain file to segments: leaving it before that is a failure, not its end. */
+export function takeRelaid(videoId: string): number | undefined {
+  const sec = relaid.get(videoId);
+  relaid.delete(videoId);
+  return sec;
+}
+
+/** Hands a resolved stream to the proxy (`requestId`: the request it answers). */
+function give(requestId: string | null, videoId: string, s: ResolvedStream): void {
+  noteLayout(videoId, s);
+  StreamProxy.fulfill(requestId, videoId, toNative(s));
+}
+
+export function toNative(s: ResolvedStream) {
   return {
     url: s.url,
     mimeType: s.mimeType,
@@ -60,6 +74,9 @@ function toNative(s: ResolvedStream) {
     height: s.height,
     bitrate: s.bitrate,
     durationMs: s.durationMs,
+    temporary: s.temporary,
+    segmentUrls: s.segments?.map((x) => x.url),
+    segmentDurations: s.segments?.map((x) => x.duration),
   };
 }
 
@@ -78,7 +95,7 @@ export function startProxy(): Promise<number> {
           served.set(videoId, [...avoid, ...(s.client ? [s.client] : [])]);
           if (served.size > 50) served.delete(served.keys().next().value as string);
           log('proxy', `resolved ${videoId}${refresh ? ' (refresh)' : ''} in ${Date.now() - t0}ms`);
-          StreamProxy.fulfill(requestId, videoId, toNative(s));
+          give(requestId, videoId, s);
         })
         .catch((e) => {
           noteResolveFailure(videoId, e);
@@ -134,19 +151,42 @@ export async function refreshStream(videoId: string): Promise<void> {
   const avoid = served.get(videoId) ?? [];
   const s = await resolver.resolve(videoId, { fresh: true, avoid });
   served.set(videoId, [...avoid, ...(s.client ? [s.client] : [])]);
-  StreamProxy.fulfill(null, videoId, toNative(s));
+  give(null, videoId, s);
 }
 
-/** Stable per-track URL. The stream behind it is resolved on first request. */
+/**
+ * Stable per-track URL, resolved on the first request: an HLS playlist the proxy makes, either byte ranges of the one audio file or
+ * YouTube's own segments (see youtube/resolver/cutoff.ts).
+ */
 export function trackUrl(videoId: string): string {
   if (!currentPort) throw new Error('proxy not started');
-  return `http://127.0.0.1:${currentPort}/v/${videoId}${USE_HLS ? '.m3u8' : ''}`;
+  return `http://127.0.0.1:${currentPort}/v/${videoId}.m3u8`;
 }
 
 /** The audio stream as a plain progressive fragmented-mp4 file on both platforms (range requests; used to read frame sizes for the song/video offset). */
 export function audioFileUrl(videoId: string): string {
   if (!currentPort) throw new Error('proxy not started');
-  return `http://127.0.0.1:${currentPort}/v/${videoId}`;
+  return `http://127.0.0.1:${currentPort}/v/${videoId}.file`; // not the bare /v/<id>: that is only for the playlist of the plain file
+}
+
+const SOURCE_WAIT_MS = 20_000;
+/** Source of a video for expo-video. Android: the DASH manifest, or HLS when YouTube cuts the files and the video comes in segments. */
+export async function videoSource(videoId: string): Promise<{ uri: string; contentType?: 'dash' | 'hls' }> {
+  if (Platform.OS === 'ios') return { uri: videoUrl(videoId, 'hls') };
+  const key = `v:${videoId}`;
+  const get = (k: string, fresh = false) => resolver.resolve(k, { fresh }).catch(() => undefined);
+  const segmented = async (): Promise<boolean> => {
+    let [video, sound] = await Promise.all([get(key), get(videoId)]); // the proxy needs both anyway
+    if (video && !video.segments && sound?.segments) {
+      // The two do not mix. Now that a cut file was seen, the video comes in segments as well (when it has readable ones).
+      video = await get(key, true);
+      if (video) give(null, key, video);
+    }
+    return !!video?.segments;
+  };
+  const slow = new Promise<boolean>((r) => setTimeout(() => r(false), SOURCE_WAIT_MS)); // the proxy then reports the failure
+  if (await Promise.race([segmented(), slow])) return { uri: `http://127.0.0.1:${currentPort}/vm/${videoId}.m3u8`, contentType: 'hls' };
+  return { uri: videoUrl(videoId, 'hls'), contentType: 'dash' };
 }
 
 /**
@@ -159,26 +199,26 @@ export function videoUrl(videoId: string, kind: 'hls' | 'muxed'): string {
   return Platform.OS === 'ios' ? `http://127.0.0.1:${currentPort}/vm/${videoId}.m3u8` : `http://127.0.0.1:${currentPort}/vd/${videoId}.mpd`;
 }
 
-const MAX_PREFETCH = 2;
 const prefetching = new Set<string>();
 let skipPrefetch: ((videoId: string) => boolean) | undefined;
 /** Lets the queue veto prefetching (downloaded tracks play from disk; offline there is nothing to resolve). */
 export const setPrefetchFilter = (fn: (videoId: string) => boolean) => void (skipPrefetch = fn);
 
-/** Resolves a track in the background and primes the proxy so its first request needs no JS round trip. */
-export function prefetch(videoId: string): void {
-  if (isLocalId(videoId) || prefetching.has(videoId) || skipPrefetch?.(videoId)) return;
-  if (prefetching.size >= MAX_PREFETCH) return; // never resolve a whole upcoming queue at once
+/** Resolves a track in the background and primes the proxy so its first request needs no JS round trip. True once it is primed. */
+export function prefetch(videoId: string): Promise<boolean> {
+  if (isLocalId(videoId) || prefetching.has(videoId) || skipPrefetch?.(videoId)) return Promise.resolve(false);
   prefetching.add(videoId);
-  resolver
+  return resolver
     .resolve(videoId)
     .then((s) => {
-      StreamProxy.fulfill(null, videoId, toNative(s));
+      give(null, videoId, s);
       log('proxy', `prefetched ${videoId}`);
+      return true;
     })
     .catch((e) => {
       noteResolveFailure(videoId, e);
       logWarn('proxy', `prefetch ${videoId} failed`, e instanceof Error ? e.message : e);
+      return false;
     })
     .finally(() => prefetching.delete(videoId));
 }
@@ -195,10 +235,10 @@ export function prefetchVideoStreams(videoId: string): void {
   resolver
     .resolve(key)
     .then((s) => {
-      StreamProxy.fulfill(null, key, toNative(s));
+      give(null, key, s);
       log('proxy', `prefetched video ${videoId}`);
     })
     .catch((e) => logWarn('proxy', `video prefetch ${videoId} failed`, e instanceof Error ? e.message : e))
     .finally(() => setTimeout(() => prefetchingVideo.delete(videoId), 60_000)); // not again within a minute (the resolver caches the result)
-  prefetch(videoId); // its audio group
+  void prefetch(videoId); // its audio group
 }

@@ -98,25 +98,32 @@ export function filterFeed(feed: Shelf[], seen: Set<string>, ownTitles: string[]
   return out;
 }
 
-export type HomeRowId = 'quick' | 'supermix' | 'account' | 'library' | 'recent' | 'because' | 'topSongs' | 'followedNew' | 'artists' | 'mixes' | 'newReleases' | 'videos' | 'popularArtists' | 'charts' | 'mood' | 'feed';
+/** For you rows, and the ones Discover shares with it. */
+export type HomeRowId = 'quick' | 'hero' | 'pick' | 'jump' | 'pinned' | 'made' | 'because' | 'followedNew' | 'offline' | 'artists' | 'feed' | 'signin' | 'topSongs' | 'spotlight' | 'singles' | 'genres' | 'newReleases' | 'videos' | 'popularArtists' | 'charts';
 
-/** Account (signed-in) shelves: YouTube's own feed shelves in its order, plus which of our sections they replace. */
-export type AccountFeed = { shelves: Shelf[]; hideMixes: boolean; hideRecent: boolean };
+/** What the signed-in feed holds: YouTube's own shelves in its order, minus the rows Home merges into its own sections. */
+export type AccountFeed = { shelves: Shelf[]; /** Listen again / Recently played items, for Jump back in. */ listenAgain: MusicItem[]; /** Playlists of the mix shelves (without the Supermix), for Made for you. */ mixes: Playlist[] };
 
 /**
- * Signed-in feed shelves: the primary content, so only empty shelves, Quick picks and exact duplicate titles are dropped
- * (no dedupe against our own rows). A mix shelf hides our "Mixes for you"; a Listen again / Recently played shelf hides our Recently played.
+ * Splits the signed-in feed. Quick picks, empty shelves and repeated titles are dropped; Listen again and the mix shelves
+ * are handed over separately so nothing shows twice. A mix shelf that also holds other things stays a shelf.
  */
 export function accountFeed(feed: Shelf[]): AccountFeed {
   const titles = new Set<string>();
   const shelves: Shelf[] = [];
+  const again: MusicItem[] = [];
+  const mixes: Playlist[] = [];
   for (const s of feed) {
     const t = norm(s.title);
     if (!s.items.length || isQuickPicksTitle(s.title) || titles.has(t)) continue;
     titles.add(t);
-    shelves.push({ title: s.title, items: uniqueItems(s.items) });
+    const items = uniqueItems(s.items);
+    if (/listen again|recently played/i.test(s.title)) again.push(...items);
+    else if (/\bmix(ed|es)?\b/i.test(s.title) && items.every((i) => i.kind === 'playlist')) mixes.push(...(items as Playlist[]));
+    else shelves.push({ title: s.title, items });
   }
-  return { shelves, hideMixes: shelves.some((s) => /mix/i.test(s.title)), hideRecent: shelves.some((s) => /listen again|recently played/i.test(s.title)) };
+  const supermix = findSupermix(feed)?.id;
+  return { shelves, listenAgain: uniqueItems(again), mixes: uniqueItems(mixes).filter((m) => m.id !== supermix) };
 }
 
 /** The playlist behind the "Your Supermix" button: a playlist titled Supermix, else the first playlist of a "Mixed for you" shelf. */
@@ -126,10 +133,56 @@ export function findSupermix(feed: Shelf[]): Playlist | undefined {
   return direct ?? feed.filter((s) => /mix(ed)? for you/i.test(s.title)).flatMap(playlists)[0];
 }
 
-/** Section order. Personalised: quick picks, recent, because, top songs, followed new, artists, mixes, then the shared tail. Signed in: quick picks, supermix, the artist picker card, account shelves, then our personal rows, then the tail minus the feed. */
-export function homeOrder(personalised: boolean, followed: boolean, signedIn = false): HomeRowId[] {
-  const tail: HomeRowId[] = ['newReleases', 'videos', 'popularArtists', 'charts', 'mood'];
-  if (signedIn) return ['quick', 'supermix', 'account', 'recent', 'because', 'library', ...(followed ? (['followedNew'] as const) : []), 'artists', 'mixes', 'topSongs', ...tail]; // topSongs shows on Discover
-  if (personalised) return ['quick', 'recent', 'because', 'topSongs', ...(followed ? (['followedNew'] as const) : []), 'artists', 'mixes', ...tail, 'feed'];
-  return ['quick', 'topSongs', ...(followed ? (['followedNew', 'artists'] as const) : []), ...tail, 'feed'];
+export type HomeOrderInput = { signedIn: boolean; /** Enough plays on this device. */ personalised: boolean; /** Follows at least one artist. */ followed: boolean };
+
+/** For you, top to bottom. Songs always lead; a section with nothing to show hides itself. */
+export function homeOrder({ signedIn, personalised, followed }: HomeOrderInput): HomeRowId[] {
+  if (signedIn) return ['quick', 'hero', 'jump', 'pinned', 'made', 'followedNew', 'offline', 'artists', 'feed'];
+  if (personalised) return ['quick', 'hero', 'jump', 'pinned', 'made', 'because', 'followedNew', 'offline', 'artists', 'feed'];
+  return ['quick', ...(followed ? (['followedNew', 'artists'] as const) : (['pick'] as const)), 'jump', 'pinned', 'newReleases', 'charts', 'offline', 'signin'];
+}
+
+/** Discover, top to bottom: what is new and what is popular, each drawn its own way so it does not read like For you. */
+export const DISCOVER_ORDER = ['spotlight', 'topSongs', 'genres', 'videos', 'popularArtists', 'singles', 'charts'] as const satisfies HomeRowId[];
+
+const SPOTLIGHT = 6;
+/** Splits the new releases: albums for the large cards (topped up with singles), everything else for the tiles below. */
+export function splitReleases(albums: Album[], singles: Album[], maxRest = 8): { spotlight: Album[]; rest: Album[] } {
+  const all = uniqueItems([...albums, ...singles], true);
+  return { spotlight: all.slice(0, SPOTLIGHT), rest: all.slice(SPOTLIGHT, SPOTLIGHT + maxRest) };
+}
+
+/** Your Mixes that Home shows, in this order; the rest are behind See all. */
+const HOME_MIXES = ['time-of-day', 'forgotten', 'timed', 'most-played'];
+export const homeMixes = <T extends { id: string }>(mixes: T[]): T[] => HOME_MIXES.flatMap((id) => mixes.find((m) => m.id === id) ?? []);
+
+export type QuickSongsInput = {
+  /** YouTube's Quick picks items. */
+  yt: MusicItem[];
+  /** The region's top songs. */
+  popular: MusicItem[];
+  recent: Track[];
+  /** Most-played songs, one per top artist. */
+  top: Track[];
+  /** Songs by artists picked on this phone (only fetched without an account). */
+  followed: Track[];
+  signedIn: boolean;
+  personalised: boolean;
+  max?: number;
+};
+
+/**
+ * The songs that open For you. Signed in: YouTube's picks, topped up with what was played here. Without an account: an
+ * interleave of recent, most played, followed artists and YouTube's picks once there is something to go on, else popular songs.
+ */
+export function quickSongs({ yt, popular, recent, top, followed, signedIn, personalised, max = 20 }: QuickSongsInput): { title: string; tracks: Track[] } {
+  const songs = (l: MusicItem[]) => l.filter((i): i is Track => i.kind === 'track');
+  const done = (title: string, l: Track[]) => ({ title, tracks: uniqueItems(l, true).slice(0, max) });
+  const picks = songs(yt);
+  if (signedIn && picks.length) return done('Quick picks', [...picks, ...recent]);
+  if (!personalised && !followed.length) return done('Popular right now', [...songs(popular), ...picks]);
+  const lists = [personalised ? recent.slice(0, 8) : [], personalised ? top : [], followed, picks.length ? picks : songs(popular)];
+  const pool: Track[] = [];
+  for (let i = 0; lists.some((l) => i < l.length); i++) for (const l of lists) if (i < l.length) pool.push(l[i]);
+  return done('Quick picks', [...pool, ...songs(popular)]);
 }

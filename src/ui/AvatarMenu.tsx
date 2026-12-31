@@ -5,6 +5,7 @@ import { Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { signOut, useAuth } from '../auth/store';
+import { hasMixes } from '../mixes';
 import { confirmAction, openActionSheet } from './sheet';
 
 /** The account photo in a circle when signed in and known, else the person glyph. */
@@ -23,7 +24,7 @@ export function AccountAvatar({ size }: { size: number }) {
 
 /**
  * Avatar button on the left of the title row of Home, Search and Library: the account photo when signed in (else a
- * person glyph). Opens Settings, History, Downloads, Your Recap and the account entry.
+ * person glyph). Opens Settings, History, Your Recap, Your Mixes, Downloads and the account entry.
  */
 export function AvatarMenu() {
   const signedIn = useAuth((s) => s.status === 'signedIn');
@@ -39,6 +40,7 @@ export function AvatarMenu() {
         { id: 'settings', label: 'Settings', icon: 'gearshape', onPress: () => router.push('/settings') },
         { id: 'history', label: 'History', icon: 'clock', onPress: () => router.push('/history' as never) },
         ...(signedIn ? [{ id: 'recap', label: 'Your Recap', icon: 'sparkles' as const, onPress: () => router.push('/recap' as never) }] : []),
+        ...(hasMixes() ? [{ id: 'mixes', label: 'Your Mixes', icon: 'square.stack.fill' as const, onPress: () => router.push('/mixes') }] : []),
         { id: 'downloads', label: 'Downloads', icon: 'arrow.down.circle', onPress: () => router.push('/downloads' as never) },
         signedIn
           ? confirmAction({ id: 'signout', label: 'Sign out', icon: 'rectangle.portrait.and.arrow.right', title: 'Sign out?', text: 'This removes the YouTube Music rows from your library and returns to anonymous mode. Local likes, playlists and downloads stay.', confirmLabel: 'Sign out', onConfirm: () => void signOut() })

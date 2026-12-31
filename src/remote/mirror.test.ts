@@ -174,7 +174,7 @@ describe('the "On TV" status model', () => {
     expect(tvStatus('lyrics', undefined).layout).toBe('lyrics');
     expect(tvStatus(undefined, undefined).layout).toBe('music');
     expect(qualityLabel({ video: '1080', audio: 'max' }, true)).toBe('1080p');
-    expect(qualityLabel({ video: '1080', audio: 'high' }, false)).toBe('High');
+    expect(qualityLabel({ video: '1080', audio: 'high' }, false)).toBe('Standard');
     expect(qualityLabel(undefined, false)).toBeUndefined();
   });
 });

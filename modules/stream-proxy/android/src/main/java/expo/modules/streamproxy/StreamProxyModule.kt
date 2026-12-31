@@ -9,7 +9,7 @@ import expo.modules.kotlin.modules.ModuleDefinition
  * Android twin of the iOS StreamProxy module: same JS contract (see modules/stream-proxy/index.ts).
  *  - a 127.0.0.1 HTTP range proxy that lazily asks JS to resolve a videoId into a googlevideo URL
  *  - a headless android.webkit.WebView hosting the extractor page
- * Not implemented on Android (the TV app has no downloads): HLS routes, background downloads.
+ * Not implemented on Android (the TV app has no downloads): background downloads.
  */
 class StreamProxyModule : Module() {
   private val server = ProxyServer()
@@ -23,13 +23,14 @@ class StreamProxyModule : Module() {
 
   override fun definition() = ModuleDefinition {
     Name("StreamProxy")
-    Events("onSongCached", "onResolveRequest", "onExtractorMessage", "onExtractorReset", "onDownloadProgress", "onDownloadDone", "onDownloadFailed")
+    Events("onSongCached", "onSongNotSaved", "onResolveRequest", "onExtractorMessage", "onExtractorReset", "onDownloadProgress", "onDownloadDone", "onDownloadFailed")
 
     OnCreate {
       server.onResolveRequest = { videoId, requestId, refresh ->
         sendEvent("onResolveRequest", mapOf("videoId" to videoId, "requestId" to requestId, "refresh" to refresh))
       }
       server.onCached = { id -> sendEvent("onSongCached", mapOf("id" to id)) }
+      server.onNotSaved = { id -> sendEvent("onSongNotSaved", mapOf("id" to id)) }
       extractor.onMessage = { data -> sendEvent("onExtractorMessage", mapOf("data" to data)) }
       extractor.onReset = { reason -> sendEvent("onExtractorReset", mapOf("reason" to reason)) }
     }
@@ -57,6 +58,9 @@ class StreamProxyModule : Module() {
       server.cache?.capBytes = bytes.toLong()
       pendingCap = bytes.toLong()
     }
+
+    // Songs that may be saved whole: the current one and those to save ahead (null = every song that is requested).
+    Function("setSaveable") { ids: List<String>? -> server.setSaveable(ids) }
 
     // Every finished song: [{id, bytes, lastUsed}].
     Function("cacheList") {
@@ -88,6 +92,9 @@ class StreamProxyModule : Module() {
         height = num(info, "height", 0),
         bitrate = num(info, "bitrate", 0),
         durationMs = num(info, "durationMs", 0),
+        temporary = info["temporary"] == true,
+        segments = (info["segmentUrls"] as? List<*>)?.map { it.toString() } ?: emptyList(),
+        durations = (info["segmentDurations"] as? List<*>)?.map { (it as? Number)?.toDouble() ?: 0.0 } ?: emptyList(),
       )
       if (requestId != null) server.fulfill(requestId, stream) else server.prime(videoId, stream)
     }

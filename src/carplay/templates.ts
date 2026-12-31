@@ -195,18 +195,16 @@ export function buildHome(d: HomeData): CarPlayListTemplate {
 
 export type LibraryData = { liked: Track[]; recentAlbums: HomeData['recentAlbums']; recentArtists: HomeData['recentAlbums']; playlists?: { id: string; name: string; artwork: Track['artwork']; subtitle?: string }[] };
 
+/** Only rows that hold something; with nothing at all the list says so. */
 export function buildLibrary(d: LibraryData): CarPlayListTemplate {
+  const row = (id: string, title: string, subtitle: string, image: string): CarPlayListRow => ({ id: `open:${id}`, title, subtitle, image, loadTemplate: true, accessory: 'disclosure' });
   const rows: CarPlayListRow[] = [
-    d.liked.length
-      ? { id: 'open:liked:all', title: 'Liked Songs', subtitle: `${d.liked.length} songs`, image: 'heart.fill', loadTemplate: true, accessory: 'disclosure' }
-      : empty('liked-empty', 'Liked Songs', 'Like songs on your phone and they appear here'),
-    { id: 'open:library:albums', title: 'Albums', subtitle: d.recentAlbums.length ? 'Recently played' : 'Nothing yet', image: 'square.stack.fill', loadTemplate: true, accessory: 'disclosure', enabled: d.recentAlbums.length > 0 },
-    { id: 'open:library:artists', title: 'Artists', subtitle: d.recentArtists.length ? 'Recently played' : 'Nothing yet', image: 'music.mic', loadTemplate: true, accessory: 'disclosure', enabled: d.recentArtists.length > 0 },
-    d.playlists?.length
-      ? { id: 'open:library:playlists', title: 'Playlists', subtitle: `${d.playlists.length} saved`, image: 'music.note.list', loadTemplate: true, accessory: 'disclosure' }
-      : empty('playlists-empty', 'Playlists', 'Save playlists on your phone and they appear here'),
+    ...(d.liked.length ? [row('liked:all', 'Liked Songs', `${d.liked.length} songs`, 'heart.fill')] : []),
+    ...(d.recentAlbums.length ? [row('library:albums', 'Albums', 'Recently played', 'square.stack.fill')] : []),
+    ...(d.recentArtists.length ? [row('library:artists', 'Artists', 'Recently played', 'music.mic')] : []),
+    ...(d.playlists?.length ? [row('library:playlists', 'Playlists', `${d.playlists.length} saved`, 'music.note.list')] : []),
   ];
-  return { type: 'list', id: 'library', title: 'Library', sections: [{ items: rows }] };
+  return { type: 'list', id: 'library', title: 'Library', sections: [{ items: rows }], emptyTitle: 'Your library is empty', emptySubtitle: 'Like songs and save playlists on your phone' };
 }
 
 export function buildLibraryAlbums(albums: LibraryData['recentAlbums']): CarPlayListTemplate {

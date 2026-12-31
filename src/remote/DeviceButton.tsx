@@ -1,6 +1,6 @@
 import type { SFSymbol } from 'expo-symbols';
 import { Icon } from '../ui/Icon';
-import { ActivityIndicator, Platform, Pressable, Text, View } from 'react-native';
+import { ActivityIndicator, Platform, Pressable, Text, View, type StyleProp, type ViewStyle } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { remoteNativeAvailable } from '../../modules/sangeet-remote';
@@ -18,7 +18,7 @@ const connect = (t: FoundTv) => void connectTv(`svc:${t.key}`, { name: t.name, t
  * connects (one TV), lists them (several) or disconnects. Both: a small sheet with This iPhone, the TV(s) and "AirPlay & Bluetooth".
  * The glyph shows where sound goes now.
  */
-export function OutputButton({ size = 26, tint = '#FFFFFF', activeTint }: { size?: number; tint?: string; activeTint?: string }) {
+export function OutputButton({ size = 26, tint = '#FFFFFF', activeTint, style, bold }: { size?: number; tint?: string; activeTint?: string; /** Layout of the touch area (default: a square of `size`). */ style?: StyleProp<ViewStyle>; bold?: boolean }) {
   const status = useRemote((s) => s.status);
   const tvName = useRemote((s) => s.tvName);
   const found = useRemote((s) => s.found);
@@ -43,12 +43,12 @@ export function OutputButton({ size = 26, tint = '#FFFFFF', activeTint }: { size
   const name = kind === 'airplay' ? (ANDROID ? 'Output switcher' : 'AirPlay') : kind === 'tv' ? 'Sangeet TV' : 'output device';
   return (
     <Pressable
-      hitSlop={8}
+      hitSlop={style ? 0 : 8}
       onPress={press}
       accessibilityRole="button"
       accessibilityLabel={onTv ? `Playing on ${tvName}. Choose output` : `Choose ${name}`}
-      style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
-      <Icon name={outputIcon(kind, route)} size={size * 0.85} tintColor={route === 'phone' ? tint : (activeTint ?? palette.accent)} />
+      style={style ?? { width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      <Icon name={outputIcon(kind, route)} size={size * 0.85} weight={bold ? 'semibold' : undefined} tintColor={route === 'phone' ? tint : (activeTint ?? palette.accent)} />
     </Pressable>
   );
 }

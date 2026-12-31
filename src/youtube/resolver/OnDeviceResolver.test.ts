@@ -1,6 +1,6 @@
 import { ExtractorBridge } from '../extractor/bridge';
 import type { StreamInfo } from '../extractor/protocol';
-import { OnDeviceResolver, validate, validateDeep } from './OnDeviceResolver';
+import { OnDeviceResolver, validate, validateDeep, viaSegments } from './OnDeviceResolver';
 import { setQuality } from './qualitySettings';
 
 jest.mock('../../../modules/stream-proxy', () => ({ __esModule: true, default: {} }));
@@ -40,6 +40,63 @@ describe('OnDeviceResolver quality', () => {
     await r.resolve('a1');
     expect(request).toHaveBeenCalledTimes(3);
     setQuality({ audio: 'max', video: 'max' });
+  });
+});
+
+describe('OnDeviceResolver when YouTube cuts files after 1 MiB', () => {
+  beforeEach(() => {
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  const master = '#EXTM3U\n#EXT-X-MEDIA:URI="https://m/itag/233/a",TYPE=AUDIO,GROUP-ID="233"\n#EXT-X-MEDIA:URI="https://m/itag/234/a",TYPE=AUDIO,GROUP-ID="234"\n';
+  const media = '#EXTM3U\n#EXTINF:7.0,\nhttps://s/0\n#EXTINF:5.5,\nhttps://s/1\n#EXT-X-ENDLIST\n';
+  function setup(pastFirstMib: () => number) {
+    const asked: string[] = [];
+    (global as any).fetch = jest.fn(async (url: string, init: any) => {
+      asked.push(init.headers.Range ? 'probe' : url);
+      if (init.headers.Range) return { status: pastFirstMib(), arrayBuffer: async () => new ArrayBuffer(2) };
+      return { status: 200, text: async () => (url === 'https://hls/master' ? master : media) };
+    });
+    const { bridge, request } = fakeBridge();
+    request.mockImplementation(async () => ({ ...info(), client: 'VISIONOS', contentLength: 4_000_000, hlsUrl: 'https://hls/master' }));
+    return { asked, r: new OnDeviceResolver(bridge, async () => {}) };
+  }
+
+  it('plays a whole file as it is, still checks the next song, and stops checking once one is cut', async () => {
+    let status = 206;
+    const { asked, r } = setup(() => status);
+    expect((await r.resolve('h1')).segments).toBeUndefined();
+    expect((await r.resolve('h2')).segments).toBeUndefined();
+    expect(asked).toEqual(['probe', 'probe']); // one whole file says nothing about another
+
+    status = 403;
+    const s = await r.resolve('h3');
+    expect(s.segments).toEqual([{ url: 'https://s/0', duration: 7 }, { url: 'https://s/1', duration: 5.5 }]);
+    expect(s).toMatchObject({ url: 'https://gv/x', itag: 234, durationMs: 12_500 });
+    expect((await r.resolve('h4')).segments).toHaveLength(2);
+    expect(asked.filter((x) => x === 'probe')).toHaveLength(3);
+  });
+
+  it('a video whose best version is not readable as segments uses the best H.264 one', async () => {
+    setup(() => 403);
+    const v = (codec: string, h: number, itag: number) => `#EXT-X-STREAM-INF:BANDWIDTH=9,CODECS="${codec}",RESOLUTION=100x${h}\nhttps://m/itag/${itag}/v\n`;
+    (global as any).fetch = jest.fn(async (url: string) => ({
+      status: 200,
+      text: async () => (url === 'https://hls/master' ? `#EXTM3U\n${v('vp09.0', 1080, 614)}${v('avc1.4D', 720, 232)}` : url.includes('/614/') ? '#EXT-X-MAP:URI="x"\n' : media),
+    }));
+    const s = await viaSegments({ ...info(), source: 'device' }, 'https://hls/master', { audio: 'max', video: 'max' }, true);
+    expect(s).toMatchObject({ itag: 232, height: 720 });
+    expect(s.segments).toHaveLength(2);
+  });
+
+  it('plays the plain file when the segments cannot be loaded', async () => {
+    const { r } = setup(() => 403);
+    (global as any).fetch = jest.fn(async () => ({ status: 500, text: async () => '' }));
+    const s = await r.resolve('h9', { fresh: true });
+    expect(s.segments).toBeUndefined();
+    expect(s.url).toBe('https://gv/x');
   });
 });
 
@@ -132,7 +189,7 @@ describe('OnDeviceResolver client fallback', () => {
 });
 
 describe('validate', () => {
-  it('validateDeep probes just past 1 MiB for long files on MWEB and rejects a client cut there; VISIONOS/TV are never probed', async () => {
+  it('validateDeep probes just past 1 MiB for long files on MWEB and rejects a client cut there; VISIONOS/TV are not probed there', async () => {
     const ranges: string[] = [];
     (global as any).fetch = jest.fn(async (_u: string, init: any) => {
       ranges.push(init.headers.Range);

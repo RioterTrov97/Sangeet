@@ -1,5 +1,6 @@
 import Foundation
 import Network
+import UIKit
 
 struct ProxyStream {
   var url: URL
@@ -20,6 +21,12 @@ struct ProxyStream {
   var width: Int64 = 0
   var height: Int64 = 0
   var bitrate: Int64 = 0
+  /// A low-quality stand-in: played, never saved whole.
+  var temporary = false
+  /// HLS segments (whole files, in order) and their seconds; `url` is then only good for the first MiB.
+  var segments: [URL] = []
+  var durations: [Double] = []
+  var seconds: Double { durations.reduce(0, +) }
 }
 
 enum ProxyError: Error { case startFailed(String), upstream(Int), badRequest, resolveFailed(String), noIndex }
@@ -52,10 +59,26 @@ final class ProxyServer: @unchecked Sendable {
   let cache = SongCache(capBytes: 1024 * 1024 * 1024)
   /// A song finished downloading into the cache (JS then ranks and trims by value).
   var onCached: ((String) -> Void)?
+  /// Saving a song failed, or it cannot be saved: the songs behind it need not wait.
+  var onNotSaved: ((String) -> Void)?
   private var filling: [String: Int64] = [:]
   private var activeFills = 0
+  /// Songs that may be saved whole (the one playing and those to save ahead, from JS). Others the player preloads are only
+  /// streamed. nil = no limit.
+  private var saveable: Set<String>?
   /// Streams (by id) whose header-Range request for a later part 403'd: they use the `range=` query form and small chunks from then on.
   private var rangeQuery = Set<String>()
+  /// Per stream: when the last 403-driven re-resolve happened and how many in a row (exponential backoff, as on Android).
+  private var refreshes: [String: (at: Date, count: Int)] = [:]
+  /// Segments of the last few songs, so the player and the saver fetch each one once (oldest song first in `keptOrder`).
+  private var kept: [String: [Int: Data]] = [:]
+  private var keptOrder: [String] = []
+  private var fetching: [String: Task<Data, Error>] = [:]
+  private var saves: [String: Task<Void, Never>] = [:]
+  private static let keepSongs = 4
+  /// Longer ones (mixes, podcasts) are streamed, not saved ahead: they are joined in memory. Downloads may be longer.
+  private static let saveMaxSec = 20.0 * 60
+  private static let downloadMaxSec = 90.0 * 60
   /// Per-stream request counter sent as `rn` on /videoplayback requests.
   private var rnCounters: [String: Int] = [:]
 
@@ -200,6 +223,20 @@ final class ProxyServer: @unchecked Sendable {
       lock.unlock(); return s
     }
     if let t = inflight[id] { lock.unlock(); return try await t.value }
+    if staleURL != nil {
+      // A 403 on the cached URL: re-resolve at once the first time, then wait 15 s, 30 s, ... 5 min, so a stream that keeps
+      // answering 403 cannot hammer YouTube.
+      let last = refreshes[id]
+      let wait = min(15.0 * Double(1 << min(last?.count ?? 0, 5)), 300)
+      if let l = last, Date().timeIntervalSince(l.at) < wait {
+        lock.unlock()
+        NSLog("[StreamProxy] refresh of %@ suppressed (backoff %.0fs, #%d)", id, wait, l.count)
+        throw ProxyError.upstream(403)
+      }
+      refreshes[id] = (Date(), (last?.count ?? 0) + 1)
+    } else {
+      refreshes.removeValue(forKey: id) // an ordinary (first / expired) resolve starts the backoff over
+    }
     let t = Task { try await self.requestFromJS(id, refresh: staleURL != nil) }
     inflight[id] = t
     lock.unlock()
@@ -209,12 +246,17 @@ final class ProxyServer: @unchecked Sendable {
     return s
   }
 
-  enum Route { case data(String), playlist(String), master(String) }
+  enum Route { case data(String), playlist(String), master(String), segment(String, Int) }
 
   /// Audio: `/v/<id>[.m3u8]`. Video-only adaptive: `/vv/<id>[.m3u8]` (key `v:<id>`). Muxed progressive: `/vx/<id>`
   /// (key `m:<id>`). Combined HLS master (video + audio group): `/vm/<id>.m3u8`.
   private func route(_ path: String) -> Route? {
     var name = path.split(separator: "?").first.map(String.init) ?? path
+    if name.hasPrefix("/s/") || name.hasPrefix("/sv/") {
+      let p = name.split(separator: "/").map(String.init)
+      guard p.count == 3, let n = Int(p[2].split(separator: ".").first ?? "") else { return nil }
+      return .segment((p[0] == "sv" ? "v:" : "") + p[1], n)
+    }
     var prefix = ""
     var master = false
     if name.hasPrefix("/vv/") { prefix = "v:"; name.removeFirst(4) }
@@ -250,12 +292,18 @@ final class ProxyServer: @unchecked Sendable {
       return t
     }
     // Prefetch-cached songs never got a .playlist: derive it from the file's own sidx so they play offline.
-    if !id.contains(":"), let f = cache.complete(id), f.pathExtension != "webm", let t = HlsPlaylist.fromFile(f, uri: id) {
+    if !id.contains(":"), let f = cache.complete(id), f.pathExtension != "webm", let t = HlsPlaylist.fromFile(f, uri: AacMux.made(f) ? id + ".joined" : id) {
       lock.lock(); playlists[id] = t; lock.unlock()
       try? t.write(to: cache.playlistURL(id), atomically: true, encoding: .utf8)
       return t
     }
     let s = try await resolve(id)
+    if !s.segments.isEmpty {
+      startFill(id, s)
+      let video = id.hasPrefix("v:")
+      let base = video ? "/sv/\(id.dropFirst(2))" : "/s/\(id)"
+      return HlsPlaylist.ofSegments(s.durations) { "\(base)/\($0).\(video ? "ts" : "aac")" }
+    }
     guard s.initEnd > 0, s.indexStart > 0, s.indexEnd > s.indexStart else { throw ProxyError.noIndex }
     let sidx = try await fetchChunk(id, from: s.indexStart, to: s.indexEnd)
     guard let text = HlsPlaylist.build(sidx: sidx, initStart: s.initStart, initEnd: s.initEnd, indexEnd: s.indexEnd, uri: id.split(separator: ":").last.map(String.init) ?? id) else { throw ProxyError.noIndex }
@@ -331,6 +379,17 @@ final class ProxyServer: @unchecked Sendable {
     case .data(let k): id = k
     case .playlist(let k): id = k; isPlaylist = true
     case .master(let k): id = k; isPlaylist = true; isMaster = true
+    case .segment(let k, let n):
+      let data: Data
+      do { data = try await segment(k, n) } catch {
+        NSLog("[StreamProxy] segment %@ %d failed: %@", k, n, "\(error)")
+        try await send(conn, Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+        throw error
+      }
+      let type = k.hasPrefix("v:") ? "video/mp2t" : "audio/aac"
+      let h = "HTTP/1.1 200 OK\r\nContent-Type: \(type)\r\nContent-Length: \(data.count)\r\nConnection: keep-alive\r\n\r\n"
+      try await send(conn, Data(h.utf8) + (method == "HEAD" ? Data() : data))
+      return
     }
     if isPlaylist {
       do {
@@ -345,7 +404,17 @@ final class ProxyServer: @unchecked Sendable {
       }
       return
     }
-    if !id.contains(":"), let f = cache.complete(id) {
+    // The bare address is what the playlist of the plain file asks for. Its byte positions do not fit a song that comes in segments:
+    // refuse, so the player reports an error and is loaded again with the right playlist.
+    let bare = path.split(separator: "/").last?.contains(".") == false
+    lock.lock(); let inSegments = streams[id]?.segments.isEmpty == false; lock.unlock()
+    let saved = id.contains(":") ? nil : cache.complete(id)
+    if bare && (saved.map(AacMux.made) ?? inSegments) {
+      NSLog("[StreamProxy] %@: old playlist, now in segments", id)
+      try await send(conn, Data("HTTP/1.1 410 Gone\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".utf8))
+      throw ProxyError.badRequest
+    }
+    if let f = saved {
       try await serveFile(conn, method: method, path: path, range: rangeHeader, file: f)
       return
     }
@@ -401,6 +470,109 @@ final class ProxyServer: @unchecked Sendable {
     NSLog("[StreamProxy] done %lld-%lld in %.0fms", start, end, Date().timeIntervalSince(t0) * 1000)
   }
 
+  // MARK: Segments (YouTube's own HLS files)
+
+  private func segment(_ id: String, _ n: Int) async throws -> Data {
+    let key = "\(id)/\(n)"
+    lock.lock()
+    if let d = kept[id]?[n] { lock.unlock(); return d }
+    if let t = fetching[key] { lock.unlock(); return try await t.value }
+    let t = Task { () async throws -> Data in
+      defer { self.lock.lock(); self.fetching.removeValue(forKey: key); self.lock.unlock() }
+      let d = try await self.fetchSegment(id, n)
+      self.keep(id, n, d)
+      return d
+    }
+    fetching[key] = t
+    lock.unlock()
+    return try await t.value
+  }
+
+  private func keep(_ id: String, _ n: Int, _ d: Data) {
+    guard !id.contains(":") else { return }
+    lock.lock(); defer { lock.unlock() }
+    guard (streams[id]?.seconds ?? 0) <= Self.saveMaxSec else { return }
+    keptOrder.removeAll { $0 == id }
+    keptOrder.append(id)
+    kept[id, default: [:]][n] = d
+    while keptOrder.count > Self.keepSongs { kept.removeValue(forKey: keptOrder.removeFirst()) }
+  }
+
+  private func fetchSegment(_ id: String, _ n: Int) async throws -> Data {
+    var s = try await resolve(id)
+    var refreshed = false
+    var lastError: Error = ProxyError.upstream(0)
+    var tries = 0
+    var waited = 0.0
+    while tries < 3 {
+      tries += 1
+      guard n >= 0, n < s.segments.count else { throw ProxyError.badRequest }
+      var req = URLRequest(url: s.segments[n])
+      req.setValue(s.userAgent, forHTTPHeaderField: "User-Agent")
+      do {
+        if simulateOffline { throw URLError(.notConnectedToInternet) }
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        if code == 200, !data.isEmpty { return data }
+        NSLog("[StreamProxy] segment %@ %d try=%d status=%d", id, n, tries, code)
+        lastError = ProxyError.upstream(code)
+        if (code == 403 || code == 410) && !refreshed {
+          refreshed = true
+          s = try await resolve(id, staleURL: s.url)
+          tries = 0
+        }
+      } catch let e as ProxyError {
+        throw e
+      } catch let e as URLError where Self.isConnectivity(e) {
+        // Hold instead of failing, as `fetchChunk` does.
+        if waited >= 600 { throw e }
+        tries -= 1
+        repeat { try await Task.sleep(nanoseconds: 1_000_000_000); waited += 1 } while !isOnline() && waited < 600
+      } catch {
+        lastError = error
+      }
+    }
+    throw lastError
+  }
+
+  /// All segments of a song joined into one m4a.
+  private func joined(_ id: String, _ s: ProxyStream, progress: (Int) -> Void) async throws -> Data {
+    var all: [Data] = []
+    for n in s.segments.indices {
+      try Task.checkCancellation()
+      all.append(try await segment(id, n))
+      progress(n + 1)
+    }
+    guard let m4a = AacMux.mux(all) else { throw ProxyError.badRequest }
+    return m4a
+  }
+
+  /// A song the user downloads, when it comes in segments. Runs while the app is open (or plays) and a short while after it closes.
+  func saveSegments(id: String, stream s: ProxyStream, to dest: String, progress: @escaping (Int64, Int64) -> Void, done: @escaping (Int64) -> Void, failed: @escaping (String) -> Void) {
+    cancelSave(id: id)
+    guard s.seconds <= Self.downloadMaxSec else { failed("too long to download right now"); return }
+    lock.lock(); streams[id] = s; playlists.removeValue(forKey: id); lock.unlock()
+    let task = Task.detached(priority: .utility) { [self] in
+      let bg = await MainActor.run { UIApplication.shared.beginBackgroundTask(withName: "sangeet.download") }
+      do {
+        let count = Int64(s.segments.count)
+        let data = try await joined(id, s) { progress(s.length * Int64($0) / max(count, 1), s.length) }
+        try Task.checkCancellation()
+        try data.write(to: URL(fileURLWithPath: dest), options: .atomic)
+        done(Int64(data.count))
+      } catch {
+        if !Task.isCancelled { failed("\(error)") }
+      }
+      await MainActor.run { UIApplication.shared.endBackgroundTask(bg) }
+    }
+    lock.lock(); saves[id] = task; lock.unlock()
+  }
+
+  func cancelSave(id: String) {
+    lock.lock(); let t = saves.removeValue(forKey: id); lock.unlock()
+    t?.cancel()
+  }
+
   /// Serves a fully cached song for the request's Range without touching the network.
   private func serveFile(_ conn: NWConnection, method: String, path: String, range: String?, file: URL) async throws {
     let len = ((try? FileManager.default.attributesOfItem(atPath: file.path))?[.size] as? NSNumber)?.int64Value ?? 0
@@ -431,7 +603,7 @@ final class ProxyServer: @unchecked Sendable {
 
   /// Bytes the background filler already wrote, when the whole range is there.
   private func fromPartial(_ id: String, from: Int64, to: Int64) throws -> Data? {
-    lock.lock(); let have = filling[id]; let mime = streams[id]?.mime ?? ""; lock.unlock()
+    lock.lock(); let have = streams[id]?.segments.isEmpty == false ? nil : filling[id]; let mime = streams[id]?.mime ?? ""; lock.unlock()
     guard let h = have, to < h, let fh = try? FileHandle(forReadingFrom: cache.part(id, mime: mime)) else { return nil }
     defer { try? fh.close() }
     try fh.seek(toOffset: UInt64(from))
@@ -439,20 +611,36 @@ final class ProxyServer: @unchecked Sendable {
     return d
   }
 
+  /// Replaces the songs that may be saved whole. A song already streaming when it becomes saveable starts saving now.
+  func setSaveable(_ ids: [String]?) {
+    lock.lock()
+    let added = ids.map { Set($0).subtracting(saveable ?? Set($0)) } ?? []
+    saveable = ids.map { Set($0) }
+    let known = added.compactMap { id in streams[id].map { (id, $0) } }
+    lock.unlock()
+    for (id, s) in known { startFill(id, s) }
+  }
+
   /// Downloads the whole of `id` in 1-2 MB chunks into the cache (one background download per song, at most three at a
   /// time). Every chunk goes through `fetchChunk`, so a 403/expired URL is re-resolved and the download continues from the
   /// same byte. The file only becomes visible to `cache.complete` once every byte is there.
   private func startFill(_ id: String, _ s: ProxyStream) {
-    guard cache.capBytes > 0, !id.contains(":"), s.length > 0, cache.complete(id) == nil else { return }
+    guard cache.capBytes > 0, !id.contains(":"), cache.complete(id) == nil else { return }
     lock.lock()
-    if filling[id] != nil { lock.unlock(); return }
+    if s.temporary || s.length <= 0 || (!s.segments.isEmpty && s.seconds > Self.saveMaxSec) {
+      let wanted = saveable?.contains(id) != false
+      lock.unlock()
+      if wanted { onNotSaved?(id) }
+      return
+    }
+    if filling[id] != nil || saveable?.contains(id) == false { lock.unlock(); return }
     filling[id] = 0
     lock.unlock()
     Task.detached(priority: .utility) { [self] in
       var ok = false
       defer {
         lock.lock(); filling.removeValue(forKey: id); let others = Set(filling.keys); lock.unlock()
-        if ok { cache.trim(protect: others.union([id])); onCached?(id) }
+        if ok { cache.trim(protect: others.union([id])); onCached?(id) } else { onNotSaved?(id) }
       }
       while true {
         lock.lock(); let busy = activeFills >= 3; if !busy { activeFills += 1 }; lock.unlock()
@@ -463,6 +651,16 @@ final class ProxyServer: @unchecked Sendable {
       let part = cache.part(id, mime: s.mime)
       do {
         try? FileManager.default.removeItem(at: part)
+        if !s.segments.isEmpty {
+          let data = try await joined(id, s) { _ in }
+          try data.write(to: part)
+          // Playlists made for the plain file do not fit this one.
+          try? FileManager.default.removeItem(at: cache.playlistURL(id))
+          ok = cache.finish(id, mime: s.mime)
+          lock.lock(); playlists.removeValue(forKey: id); lock.unlock()
+          NSLog("[StreamProxy] cached %@ from segments (%d bytes)", id, data.count)
+          return
+        }
         guard FileManager.default.createFile(atPath: part.path, contents: nil) else { throw ProxyError.upstream(0) }
         let fh = try FileHandle(forWritingTo: part)
         defer { try? fh.close() }
@@ -558,6 +756,7 @@ final class ProxyServer: @unchecked Sendable {
           // Expired/blocked URL: ask JS for a fresh one (once) and retry.
           refreshed = true
           s = try await resolve(id, staleURL: s.url)
+          if !s.segments.isEmpty { throw ProxyError.upstream(410) } // the plain file is cut: only the segments go on
           tries = 0
           continue
         }

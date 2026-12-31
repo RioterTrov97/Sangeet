@@ -1,5 +1,5 @@
-import type { Album, Shelf, Track } from '../youtube/models';
-import { accountFeed, dedupeInto, findSupermix, filterFeed, homeOrder, itemKey, mergeReleases, mixQuickPicks, uniqueItems, ytQuickPicks } from './layout';
+import type { Album, Playlist, Shelf, Track } from '../youtube/models';
+import { accountFeed, dedupeInto, findSupermix, filterFeed, homeMixes, homeOrder, itemKey, mergeReleases, mixQuickPicks, quickSongs, splitReleases, uniqueItems, ytQuickPicks } from './layout';
 
 const art = [{ url: 'u', width: 1, height: 1 }];
 const tr = (id: string, withArt = true): Track => ({ kind: 'track', id, title: id, artists: [{ id: 'UC', name: 'A' }], artwork: withArt ? art : [] });
@@ -67,10 +67,51 @@ describe('feed filtering', () => {
 });
 
 describe('order', () => {
-  it('default and personalised', () => {
-    expect(homeOrder(false, false).slice(0, 3)).toEqual(['quick', 'topSongs', 'newReleases']);
-    expect(homeOrder(true, true).slice(0, 8)).toEqual(['quick', 'recent', 'because', 'topSongs', 'followedNew', 'artists', 'mixes', 'newReleases']);
-    expect(homeOrder(true, false)).not.toContain('followedNew');
+  const base = { signedIn: false, personalised: false, followed: false };
+  it('songs lead for everyone', () => {
+    for (const signedIn of [true, false]) for (const personalised of [true, false]) for (const followed of [true, false]) expect(homeOrder({ signedIn, personalised, followed })[0]).toBe('quick');
+  });
+  it('signed in', () => expect(homeOrder({ ...base, signedIn: true })).toEqual(['quick', 'hero', 'jump', 'pinned', 'made', 'followedNew', 'offline', 'artists', 'feed']));
+  it('no account, after some listening: adds one Because row', () => expect(homeOrder({ ...base, personalised: true })).toEqual(['quick', 'hero', 'jump', 'pinned', 'made', 'because', 'followedNew', 'offline', 'artists', 'feed']));
+  it('first open: the picker, until artists are followed', () => {
+    expect(homeOrder(base)).toEqual(['quick', 'pick', 'jump', 'pinned', 'newReleases', 'charts', 'offline', 'signin']);
+    expect(homeOrder({ ...base, followed: true }).slice(0, 3)).toEqual(['quick', 'followedNew', 'artists']);
+    expect(homeOrder({ ...base, followed: true })).not.toContain('pick');
+  });
+});
+
+it('homeMixes: fixed order, only those that exist, never the clean-up list', () => {
+  expect(homeMixes(['most-played', 'skipped', 'new-to-you', 'time-of-day'].map((id) => ({ id }))).map((m) => m.id)).toEqual(['time-of-day', 'most-played']);
+  expect(homeMixes([])).toEqual([]);
+});
+
+it('splitReleases: albums lead the large cards, nothing twice', () => {
+  const out = splitReleases([al('a1'), al('a2')], [al('s1'), al('a1'), ...Array.from({ length: 12 }, (_, i) => al(`x${i}`))], 3);
+  expect(ids(out.spotlight)).toEqual(['a1', 'a2', 's1', 'x0', 'x1', 'x2']);
+  expect(ids(out.rest)).toEqual(['x3', 'x4', 'x5']);
+});
+
+describe('quick songs', () => {
+  const none = { yt: [], popular: [], recent: [], top: [], followed: [], signedIn: false, personalised: false };
+  it('signed in: YouTube picks first (songs only), then recent, capped', () => {
+    const out = quickSongs({ ...none, signedIn: true, yt: [al('album'), ...many('q', 3), tr('noart', false)], recent: [tr('q1'), tr('r0')] });
+    expect(out.title).toBe('Quick picks');
+    expect(ids(out.tracks)).toEqual(['q0', 'q1', 'q2', 'r0']);
+    expect(quickSongs({ ...none, signedIn: true, yt: many('q', 30) }).tracks).toHaveLength(20);
+  });
+  it('first open: popular songs', () => {
+    const out = quickSongs({ ...none, popular: many('p', 3), yt: many('q', 2), recent: many('r', 2) });
+    expect(out.title).toBe('Popular right now');
+    expect(ids(out.tracks)).toEqual(['p0', 'p1', 'p2', 'q0', 'q1']);
+  });
+  it('after picking artists: their songs join before anything was played', () => {
+    const out = quickSongs({ ...none, followed: many('f', 2), popular: many('p', 2) });
+    expect(out.title).toBe('Quick picks');
+    expect(ids(out.tracks)).toEqual(['f0', 'p0', 'f1', 'p1']);
+  });
+  it('after some listening: recent, most played, followed and picks in turn, no repeats', () => {
+    const out = quickSongs({ ...none, personalised: true, recent: many('r', 2), top: [tr('r0'), tr('t0')], followed: [tr('f0')], yt: [tr('q0')] });
+    expect(ids(out.tracks)).toEqual(['r0', 'f0', 'q0', 'r1', 't0']);
   });
 });
 
@@ -85,27 +126,23 @@ describe('signed in', () => {
   it('falls back to the normal mix without YT quick picks', () => {
     expect(mixQuickPicks({ ...base, yt: [], recent: many('r', 2) }).length).toBeGreaterThan(0);
   });
-  it('order', () => {
-    expect(homeOrder(true, true, true)).toEqual(['quick', 'supermix', 'account', 'recent', 'because', 'library', 'followedNew', 'artists', 'mixes', 'topSongs', 'newReleases', 'videos', 'popularArtists', 'charts', 'mood']);
-    expect(homeOrder(true, false, true)).not.toContain('followedNew');
-    expect(homeOrder(true, false, true)).not.toContain('feed');
-  });
-  it('account shelves keep mix / listen again shelves and say which of ours to hide', () => {
+  it('account feed: Listen again and mixes are handed over, the rest stays in order', () => {
+    const pl = (id: string, title = id): Playlist => ({ kind: 'playlist', id, title, artwork: art });
     const feed: Shelf[] = [
       { title: 'Quick picks', items: many('q', 5) },
-      { title: 'Listen again', items: many('l', 5) },
-      { title: 'Mixed for you', items: many('m', 5) },
+      { title: 'Listen again', items: [al('a'), tr('l0'), al('a')] },
+      { title: 'Mixed for you', items: [pl('s', 'Your Supermix'), pl('m1')] },
       { title: 'Mixed for you', items: many('n', 5) },
       { title: 'Empty', items: [] },
-      { title: 'Albums for you', items: [...many('l', 2), tr('l0')] },
+      { title: 'Albums for you', items: [al('b'), al('b')] },
+      { title: 'Mixtapes', items: [pl('t')] },
+      { title: 'Music mix videos', items: [tr('v'), pl('p')] },
     ];
     const out = accountFeed(feed);
-    expect(out.shelves.map((s) => s.title)).toEqual(['Listen again', 'Mixed for you', 'Albums for you']);
-    expect(ids(out.shelves[2].items)).toEqual(['l0', 'l1']);
-    expect(out.hideMixes).toBe(true);
-    expect(out.hideRecent).toBe(true);
-    const plain = accountFeed([{ title: 'Forgotten favorites', items: many('f', 3) }]);
-    expect(plain.hideMixes || plain.hideRecent).toBe(false);
+    expect(out.shelves.map((s) => s.title)).toEqual(['Albums for you', 'Mixtapes', 'Music mix videos']);
+    expect(ids(out.shelves[0].items)).toEqual(['b']);
+    expect(ids(out.listenAgain)).toEqual(['a', 'l0']);
+    expect(ids(out.mixes)).toEqual(['m1']); // the Supermix is the large card
   });
   it('supermix finder', () => {
     const pl = (id: string, title: string): Shelf['items'][number] => ({ kind: 'playlist', id, title, artwork: art });

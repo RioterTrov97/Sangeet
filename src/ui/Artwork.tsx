@@ -17,7 +17,7 @@ export const artworkUri = (art: ArtworkModel[], size: number): string | undefine
  * bar-free video frame), recycles by URL in lists, and falls back sddefault -> hqdefault (zoomed to hide the bars)
  * when maxresdefault does not exist for a video.
  */
-export function Artwork({ art, size = 48, round = false, style, saved, preferSaved }: { art: ArtworkModel[]; size?: number; round?: boolean; style?: StyleProp<ImageStyle>; /** On-device copy (file uri): tried first when `preferSaved` (offline), else after the remote ones fail. */ saved?: string; preferSaved?: boolean }) {
+export function Artwork({ art, size = 48, round = false, wide = false, style, saved, preferSaved }: { art: ArtworkModel[]; size?: number; round?: boolean; /** 16:9 box, `size` wide (videos). */ wide?: boolean; style?: StyleProp<ImageStyle>; /** On-device copy (file uri): tried first when `preferSaved` (offline), else after the remote ones fail. */ saved?: string; preferSaved?: boolean }) {
   const raw = artworkUri(art, size);
   // A cover of a song from this iPhone is a file in the app's container, whose path changes with an update: point it at the current one.
   const remote = raw ? rebaseLocalArt(raw) : raw;
@@ -29,7 +29,7 @@ export function Artwork({ art, size = 48, round = false, style, saved, preferSav
   const image = (extra?: StyleProp<ImageStyle>) => (
     <Image
       source={uri ? { uri } : undefined}
-      style={[{ width: size, height: size, borderRadius: round ? size / 2 : 4, backgroundColor: '#282828' }, style, extra]}
+      style={[{ width: size, height: wide ? Math.round((size * 9) / 16) : size, borderRadius: round ? size / 2 : 4, backgroundColor: '#282828' }, style, extra]}
       contentFit="cover"
       cachePolicy={Platform.isTV ? 'disk' : 'memory-disk'}
       transition={120}
@@ -38,7 +38,8 @@ export function Artwork({ art, size = 48, round = false, style, saved, preferSav
       onError={() => setFailed({ base, step: Math.min(step + 1, chain.length - 1) })}
     />
   );
-  if (uri && hasLetterbox(uri)) {
+  // In a 16:9 box `cover` already crops the bars off.
+  if (!wide && uri && hasLetterbox(uri)) {
     return (
       <View style={[{ width: size, height: size, overflow: 'hidden', borderRadius: round ? size / 2 : 4 }, style as object]}>
         {image({ transform: [{ scale: BAR_ZOOM }], borderRadius: 0 })}

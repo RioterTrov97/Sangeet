@@ -37,6 +37,11 @@ data class ProxyStream(
   val height: Long = 0,
   val bitrate: Long = 0,
   val durationMs: Long = 0,
+  /** A low-quality stand-in: played, never saved whole. */
+  val temporary: Boolean = false,
+  /** HLS segments (whole files, in order) and their seconds; [url] is then only good for the first MiB. */
+  val segments: List<String> = emptyList(),
+  val durations: List<Double> = emptyList(),
 )
 
 /**
@@ -61,6 +66,11 @@ class ProxyServer {
   private val fillPool: ExecutorService = Executors.newFixedThreadPool(3)
   /** Songs being downloaded in full right now (id -> bytes written so far, contiguous from byte 0). */
   private val filling = ConcurrentHashMap<String, Long>()
+  /**
+   * Songs that may be saved whole (the one playing and those to save ahead, from JS). Others the player preloads are only
+   * streamed. Null = no limit.
+   */
+  @Volatile private var saveable: Set<String>? = null
   /** Streams (by id) whose header-Range request for a later part 403'd: they use the `range=` query form and 1 MiB chunks from then on. */
   private val rangeQuery: MutableSet<String> = ConcurrentHashMap.newKeySet()
   /** Per-stream request counter sent as `rn` on /videoplayback requests. */
@@ -68,6 +78,9 @@ class ProxyServer {
 
   /** Called when a song finished downloading into the cache (JS then ranks and trims by value). */
   var onCached: ((String) -> Unit)? = null
+
+  /** Saving a song failed, or it cannot be saved: the songs behind it need not wait. */
+  var onNotSaved: ((String) -> Unit)? = null
 
   fun initCache(dir: File, capBytes: Long) {
     if (cache == null) cache = SongCache(dir, capBytes)
@@ -224,12 +237,23 @@ class ProxyServer {
       if (i > 0 && l.substring(0, i).trim().equals("range", true)) range = l.substring(i + 1).trim()
     }
     if (path.startsWith("/vd/") && path.substringBefore('?').endsWith(".mpd")) return manifest(out, method, path.substringBefore('?').removePrefix("/vd/").removeSuffix(".mpd"))
+    val name = path.substringBefore('?')
+    if (name.startsWith("/s/") || name.startsWith("/sv/")) return segment(out, method, name)
+    if (name.endsWith(".m3u8")) return playlist(out, method, name)
     val id = routeKey(path)
     if (id == null) {
       plain(out, "404 Not Found")
       return false
     }
-    cache?.complete(id)?.let { f -> return serveFile(out, method, path, range, f) }
+    // The bare address is what the playlist of the plain file asks for. Its byte positions do not fit a song that comes in segments:
+    // refuse, so the player reports an error and is loaded again with the right playlist.
+    val saved = cache?.complete(id)
+    if (!name.substringAfterLast('/').contains('.') && (saved?.let { AacMux.made(it) } ?: (streams[id]?.segments?.isNotEmpty() == true))) {
+      Log.w(TAG, "$id: old playlist, now in segments")
+      plain(out, "410 Gone")
+      return false
+    }
+    saved?.let { f -> return serveFile(out, method, path, range, f) }
     val s = try {
       withLength(id, resolve(id))
     } catch (e: IOException) {
@@ -284,6 +308,149 @@ class ProxyServer {
     return true
   }
 
+  // ---- HLS: playlists of our own (byte ranges of the one file, or YouTube's segments) ----
+
+  private fun text(out: OutputStream, method: String, body: String) {
+    val b = body.toByteArray()
+    out.write("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${b.size}\r\nConnection: keep-alive\r\n\r\n".toByteArray())
+    if (method != "HEAD") out.write(b)
+    out.flush()
+  }
+
+  /** `/v/<id>.m3u8` a song, `/vv/<id>.m3u8` a video's picture, `/vm/<id>.m3u8` both. */
+  private fun playlist(out: OutputStream, method: String, name: String): Boolean {
+    val id = name.substringAfterLast('/').removeSuffix(".m3u8")
+    try {
+      val body = when {
+        name.startsWith("/vm/") -> {
+          val v = resolve("v:$id")
+          val codecs = v.codecs.ifEmpty { "avc1.4D401F" }
+          val res = if (v.width > 0 && v.height > 0) ",RESOLUTION=${v.width}x${v.height}" else ""
+          "#EXTM3U\n#EXT-X-VERSION:6\n#EXT-X-INDEPENDENT-SEGMENTS\n" +
+            "#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"aud\",NAME=\"Audio\",DEFAULT=YES,AUTOSELECT=YES,URI=\"/v/$id.m3u8\"\n" +
+            "#EXT-X-STREAM-INF:BANDWIDTH=${maxOf(v.bitrate, 500_000) + 130_000}$res,CODECS=\"$codecs,mp4a.40.2\",AUDIO=\"aud\"\n/vv/$id.m3u8\n"
+        }
+        name.startsWith("/vv/") -> media("v:$id", "/vv/$id", "/sv/$id", "ts")
+        name.startsWith("/v/") -> media(id, "/v/$id", "/s/$id", "aac")
+        else -> throw IOException("no such playlist")
+      }
+      Log.i(TAG, "$method $name -> playlist ${body.length}B")
+      text(out, method, body)
+      return true
+    } catch (e: IOException) {
+      Log.w(TAG, "playlist $name failed: ${e.message}")
+      plain(out, "502 Bad Gateway")
+      return false
+    }
+  }
+
+  private fun media(key: String, file: String, segments: String, ext: String): String {
+    if (!key.contains(':')) cache?.complete(key)?.let { f -> HlsPlaylist.fromFile(f, if (AacMux.made(f)) "$file.joined" else file)?.let { return it } }
+    val s = resolve(key)
+    if (s.segments.isNotEmpty()) {
+      startFill(key, s)
+      return HlsPlaylist.ofSegments(s.durations) { "$segments/$it.$ext" }
+    }
+    if (s.initEnd <= 0 || s.indexStart <= 0 || s.indexEnd <= s.indexStart) throw IOException("no index")
+    return HlsPlaylist.build(fetchChunk(key, s.indexStart, s.indexEnd), s.initStart, s.initEnd, s.indexEnd, file) ?: throw IOException("unreadable index")
+  }
+
+  /** Segments of the last few songs, so the player and the saver fetch each one once. */
+  private val kept = object : LinkedHashMap<String, ConcurrentHashMap<Int, ByteArray>>(8, 0.75f, true) {
+    override fun removeEldestEntry(e: MutableMap.MutableEntry<String, ConcurrentHashMap<Int, ByteArray>>): Boolean = size > KEEP_SONGS
+  }
+  private val fetching = ConcurrentHashMap<String, CompletableFuture<ByteArray>>()
+
+  private fun segmentOf(key: String, n: Int): ByteArray {
+    val store = if (key.contains(':')) null else synchronized(kept) { kept.getOrPut(key) { ConcurrentHashMap() } }
+    store?.get(n)?.let { return it }
+    val mine = CompletableFuture<ByteArray>()
+    val other = fetching.putIfAbsent("$key/$n", mine)
+    if (other != null) {
+      try {
+        return other.get(60, TimeUnit.SECONDS)
+      } catch (e: Exception) {
+        throw IOException(e.cause?.message ?: e.message ?: "segment failed")
+      }
+    }
+    try {
+      val data = fetchSegment(key, n)
+      if (store != null && (streams[key]?.durations?.sum() ?: 0.0) <= SAVE_MAX_SEC) store[n] = data
+      mine.complete(data)
+      return data
+    } catch (e: IOException) {
+      mine.completeExceptionally(e)
+      throw e
+    } finally {
+      fetching.remove("$key/$n")
+    }
+  }
+
+  private fun fetchSegment(key: String, n: Int): ByteArray {
+    var s = resolve(key)
+    var refreshed = false
+    var last = IOException("no such segment")
+    var tries = 0
+    while (tries < 3) {
+      tries++
+      val url = s.segments.getOrNull(n) ?: throw IOException("no segment $n of $key")
+      try {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        conn.connectTimeout = 15_000
+        conn.readTimeout = 20_000
+        conn.setRequestProperty("User-Agent", s.userAgent)
+        val code = conn.responseCode
+        if (code == 200) {
+          val want = conn.contentLengthLong
+          val data = conn.inputStream.use { it.readBytes() }
+          if (data.isNotEmpty() && (want < 0 || data.size.toLong() == want)) return data
+          last = IOException("segment $n of $key cut short")
+          continue
+        }
+        conn.disconnect()
+        Log.w(TAG, "segment $key/$n try=$tries status=$code")
+        last = IOException("segment HTTP $code")
+        if ((code == 403 || code == 410) && !refreshed) {
+          refreshed = true
+          s = resolve(key, s.url)
+          tries = 0
+        }
+      } catch (e: IOException) {
+        last = e
+      }
+    }
+    throw last
+  }
+
+  /** `/s/<id>/<n>.aac` (song) and `/sv/<id>/<n>.ts` (video). */
+  private fun segment(out: OutputStream, method: String, name: String): Boolean {
+    val p = name.split('/')
+    val n = p.getOrNull(3)?.substringBefore('.')?.toIntOrNull()
+    if (n == null) {
+      plain(out, "404 Not Found")
+      return false
+    }
+    val video = p[1] == "sv"
+    val data = try {
+      segmentOf(if (video) "v:${p[2]}" else p[2], n)
+    } catch (e: IOException) {
+      Log.w(TAG, "$name failed: ${e.message}")
+      plain(out, "502 Bad Gateway")
+      return false
+    }
+    out.write("HTTP/1.1 200 OK\r\nContent-Type: ${if (video) "video/mp2t" else "audio/aac"}\r\nContent-Length: ${data.size}\r\nConnection: keep-alive\r\n\r\n".toByteArray())
+    if (method != "HEAD") out.write(data)
+    out.flush()
+    return true
+  }
+
+  /** Saves a song that comes in segments: all of them, joined into one m4a. */
+  private fun saveSegments(id: String, s: ProxyStream, part: File) {
+    val all = s.segments.indices.map { n -> segmentOf(id, n).also { filling[id] = n + 1L } }
+    val m4a = AacMux.mux(all) ?: throw IOException("unexpected audio format")
+    part.writeBytes(m4a)
+  }
+
   /** Serves [f] (a fully cached song) for the request's Range without touching the network. */
   private fun serveFile(out: OutputStream, method: String, path: String, range: String?, f: File): Boolean {
     val len = f.length()
@@ -322,6 +489,7 @@ class ProxyServer {
   /** Bytes already downloaded by the background filler, when the whole range is there. */
   private fun fromPartial(id: String, from: Long, to: Long): ByteArray? {
     val have = filling[id] ?: return null
+    if (streams[id]?.segments?.isNotEmpty() == true) return null
     if (to >= have) return null
     val f = cache?.part(id, streams[id]?.mime ?: "") ?: return null
     return try {
@@ -336,6 +504,14 @@ class ProxyServer {
     }
   }
 
+  /** Replaces the songs that may be saved whole. A song already streaming when it becomes saveable starts saving now. */
+  fun setSaveable(ids: List<String>?) {
+    val before = saveable
+    saveable = ids?.toSet()
+    if (ids == null || before == null) return
+    for (id in ids) if (id !in before) streams[id]?.let { startFill(id, it) }
+  }
+
   /**
    * Downloads the whole of [id] in 1-2 MB chunks into the cache (one background download per song, at most three at a
    * time). Every chunk goes through [fetchChunk], so a 403/expired URL is re-resolved and the download carries on from the
@@ -343,14 +519,20 @@ class ProxyServer {
    */
   private fun startFill(id: String, s: ProxyStream) {
     val c = cache ?: return
-    if (c.capBytes <= 0 || id.contains(':') || s.length <= 0 || c.complete(id) != null) return
+    if (c.capBytes <= 0 || id.contains(':') || c.complete(id) != null) return
+    if (saveable?.contains(id) == false) return
+    if (s.temporary || s.length <= 0 || (s.segments.isNotEmpty() && s.durations.sum() > SAVE_MAX_SEC)) {
+      onNotSaved?.invoke(id)
+      return
+    }
     if (filling.putIfAbsent(id, 0L) != null) return
     fillPool.execute {
       var ok = false
       try {
         val part = c.part(id, s.mime)
         part.delete()
-        RandomAccessFile(part, "rw").use { f ->
+        if (s.segments.isNotEmpty()) saveSegments(id, s, part)
+        else RandomAccessFile(part, "rw").use { f ->
           var pos = 0L
           var size = FILL_CHUNK_MIN
           while (pos < s.length) {
@@ -363,9 +545,10 @@ class ProxyServer {
             size = RangePlan.chunkCap(rangeQuery.contains(id), FILL_CHUNK_MAX)
           }
         }
-        if (part.length() != s.length) throw IOException("size mismatch ${part.length()} != ${s.length}")
+        if (s.segments.isEmpty() && part.length() != s.length) throw IOException("size mismatch ${part.length()} != ${s.length}")
+        val bytes = part.length()
         ok = c.finish(id, s.mime)
-        Log.i(TAG, "cached $id (${s.length} bytes)")
+        Log.i(TAG, "cached $id ($bytes bytes)")
       } catch (e: Exception) {
         Log.w(TAG, "background download of $id stopped: ${e.message}")
         c.part(id, s.mime).delete()
@@ -374,7 +557,7 @@ class ProxyServer {
         if (ok) {
           c.trim(setOf(id) + filling.keys)
           onCached?.invoke(id)
-        }
+        } else onNotSaved?.invoke(id)
       }
     }
   }
@@ -392,7 +575,9 @@ class ProxyServer {
   private fun manifest(out: OutputStream, method: String, id: String): Boolean {
     try {
       val v = resolve("v:$id")
-      val a = resolve(id)
+      var a = resolve(id)
+      // A saved song joined from segments is laid out differently from the stream's file.
+      cache?.complete(id)?.let { HlsPlaylist.sidxOf(it) }?.let { (from, to) -> a = a.copy(initStart = 0, initEnd = from - 1, indexStart = from, indexEnd = to) }
       if (v.initStart < 0 || v.indexStart < 0 || a.initStart < 0 || a.indexStart < 0) throw IOException("missing DASH ranges")
       val dur = (if (v.durationMs > 0) v.durationMs else a.durationMs) / 1000.0
       val aMime = a.mime.ifEmpty { "audio/mp4" }
@@ -515,6 +700,7 @@ class ProxyServer {
         if ((code == 403 || code == 410) && !refreshed && !flipped) {
           refreshed = true
           s = resolve(id, s.url)
+          if (s.segments.isNotEmpty()) throw IOException("$id is cut, now in segments")
           tries = 0
           continue
         }
@@ -528,6 +714,9 @@ class ProxyServer {
 
   companion object {
     const val TAG = "StreamProxy"
+    const val KEEP_SONGS = 4
+    /** Longer ones (mixes, podcasts) are streamed, not saved: they are joined in memory. */
+    const val SAVE_MAX_SEC = 20 * 60.0
     const val MIN_CHUNK = 256L * 1024
     const val MAX_CHUNK = 8L * 1024 * 1024
     const val FILL_CHUNK_MIN = 1L * 1024 * 1024

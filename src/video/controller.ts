@@ -4,7 +4,7 @@ import { CarPlayHelper, TrackPlayer } from 'react-native-nitro-player';
 import { create } from 'zustand';
 
 import { intent } from '../player/intent';
-import { prefetchVideoStreams, videoUrl } from '../player/proxy';
+import { prefetchVideoStreams, videoSource, videoUrl } from '../player/proxy';
 import { endSkipTap, onQueueEnded, playTracks, reloadAudioAt, resumeAudioAt, sinceSkipTap, skipNext, skipToIndex } from '../player/queue';
 import { playerState, setPlayerState, usePlayerStore } from '../player/store';
 import { backgroundPolicy, takeVideoStart, videoFlag } from '../player/videoFlag';
@@ -188,7 +188,9 @@ async function loadVideo(track: Track, videoId: string, startAt: number, autopla
   setPlayerState({ status: 'buffering', position: startAt });
   listen(p, my, startAt, track, autoplay);
   try {
-    await p.replaceAsync(Platform.OS === 'ios' ? { uri: videoUrl(videoId, 'hls') } : { uri: videoUrl(videoId, 'hls'), contentType: 'dash' });
+    const source = await videoSource(videoId);
+    if (my !== token) return;
+    await p.replaceAsync(source);
     if (my === token && sinceSkipTap() >= 0) log('video', `next: source loaded +${sinceSkipTap()} ms`);
   } catch (e) {
     if (my === token) {
@@ -329,7 +331,11 @@ function prepareMuted(videoId: string, my: number, startFor: (audioPos: number) 
         if (isPlaying && ready && my === pendingEnter) finish(true);
       }),
     );
-    p.replaceAsync(Platform.OS === 'ios' ? { uri: videoUrl(videoId, 'hls') } : { uri: videoUrl(videoId, 'hls'), contentType: 'dash' }).catch((e) => {
+    const load = async () => {
+      const source = await videoSource(videoId);
+      if (!done) await p.replaceAsync(source);
+    };
+    load().catch((e) => {
       logWarn('video', 'prepare replaceAsync failed', e instanceof Error ? e.message : e);
       finish(false);
     });

@@ -5,8 +5,8 @@ import { Icon } from './Icon';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { downloadTracks, removeDownload, retryDownload, progressOf, useDownloads, type GroupInfo } from '../downloads/manager';
-import { toggleSaved, useIsSaved, useLibraryStore, type SavedItem } from '../library/store';
+import { downloadTracks, retryDownload, collectionStatus, useDownloads, type GroupInfo } from '../downloads/manager';
+import { toggleSaved, useIsLiked, useIsSaved, useLibraryStore, type SavedItem } from '../library/store';
 import { addToQueue, playTracks } from '../player';
 import { formatDuration } from '../player/format';
 import { pickArtwork } from '../youtube/mappers/common';
@@ -19,11 +19,13 @@ import { IconButton, PlayButton } from './Controls';
 import { tap } from './haptic';
 import { Header, Screen, TintedBackground, useScreenTop } from './Layout';
 import { usePalette } from './palette/store';
-import { LikedTile } from './LibraryScreen';
+import { LikedTile } from './LikedTile';
+import { removeCollectionDownload } from './removeCollectionDownload';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { ErrorState, Skeleton } from './States';
 import { layout } from './theme';
 import { playSong } from './playSong';
+import { likeSong } from './likeSong';
 import { TrackRow } from './TrackRow';
 
 /** `?play=all|shuffle|<index>` lets simulator verification start playback via deep link. */
@@ -91,8 +93,10 @@ function CollectionScreen(p: CollectionProps) {
   }, [p.tracks, sort]);
   const topInset = useScreenTop('header');
   const saved = useIsSaved(p.save?.kind ?? 'album', p.save?.id);
-  const byId = useDownloads((s) => s.byId);
-  const dl = { ...progressOf(p.tracks, byId), total: p.tracks.length };
+  // A one-song single: the heart likes the song itself (saving the single would only add an album row to Library).
+  const single = p.save?.kind === 'album' && p.tracks.length === 1 ? p.tracks[0] : undefined;
+  const singleLiked = useIsLiked(single?.id);
+  const dl = collectionStatus(p.group, p.tracks, useDownloads());
   const downloadAll = async () => {
     tap();
     const all = p.loadAll ? await p.loadAll() : p.tracks;
@@ -141,7 +145,8 @@ function CollectionScreen(p: CollectionProps) {
               <View style={styles.actions}>
                 <View style={styles.actionsLeft}>
                   <IconButton name="shuffle" size={26} color={shuffle ? palette.accent : '#fff'} active={shuffle} label={shuffle ? 'Shuffle on' : 'Shuffle off'} onPress={() => setShuffle(!shuffle)} />
-                  {p.save ? <IconButton name={saved ? 'heart.fill' : 'heart'} size={24} active={saved} label={saved ? 'Remove from library' : 'Save to library'} onPress={() => toggleSaved(p.save!)} /> : null}
+                  {single ? <IconButton name={singleLiked ? 'heart.fill' : 'heart'} size={24} active={singleLiked} label={singleLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => likeSong(single)} /> : null}
+                  {p.save && (!single || saved) ? <IconButton name={saved ? 'checkmark.circle.fill' : 'plus.circle'} size={24} active={saved} label={saved ? 'Remove from library' : 'Save to library'} onPress={() => toggleSaved(p.save!)} /> : null}
                 </View>
                 <PlayButton size={64} onPress={playAll} label="Play" fill={palette.accent} iconColor={palette.onAccent} />
               </View>
@@ -152,7 +157,7 @@ function CollectionScreen(p: CollectionProps) {
                   status={dl}
                   label={p.title}
                   onDownload={() => void downloadAll()}
-                  onRemove={() => p.tracks.forEach((t) => removeDownload(t.id))}
+                  onRemove={() => removeCollectionDownload(p.group, p.tracks)}
                   onRetry={() => p.tracks.forEach((t) => retryDownload(t.id))}
                 />
                 <Pressable style={styles.pill} onPress={() => (tap(), setSort(sort === 'default' ? 'title' : sort === 'title' ? 'artist' : 'default'))} accessibilityRole="button" accessibilityLabel={`Sort: ${sort}`}>

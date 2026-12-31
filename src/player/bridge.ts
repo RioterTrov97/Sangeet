@@ -5,6 +5,7 @@ import { callbackManager } from 'react-native-nitro-player/src/hooks/callbackMan
 import { adoptIfFromCar } from '../androidauto';
 import { log, logWarn } from '../util/log';
 import { intent } from './intent';
+import { takeRelaid } from './proxy';
 import { markPlaying, onPlaybackFailed, markSkipStart, onFirstAudio, onNativeFailedAdvance, onNativeTrackChanged, userMovedRecently, onQueueEnded, onUnexpectedPause, persistNow, waitingWithLoader } from './queue';
 import { endedEarly } from './recover';
 import { remoteRoute } from './remoteFlag';
@@ -41,10 +42,11 @@ export function startPlayerBridge(): void {
     if (remoteRoute.handlers) return;
     adoptIfFromCar(track.id); // Android Auto started this from one of its lists: the list becomes the queue (no-op elsewhere)
     // nitro-player reports every item change as "skip". A move nobody asked for, away from a song that had not reached its
-    // end and either never made a sound or just reported an error, is AVQueuePlayer moving past a failed item.
+    // end and either never made a sound, just reported an error or lost its file on the way (now in segments), is AVQueuePlayer moving past a failed item.
     const prevDur = prev ? (playerState().queue.find((t) => t.id === prev)?.durationSec ?? 0) : 0;
+    const relaid = prev ? takeRelaid(prev) : undefined; // its own length: many songs have none in the queue
     const failed = !prevSounded || Date.now() - lastErrorAt < 15_000;
-    if (reason !== 'repeat' && !videoFlag.active && prev && prev !== track.id && !userMovedRecently() && failed && endedEarly(prevAt, prevDur)) {
+    if (reason !== 'repeat' && !videoFlag.active && prev && prev !== track.id && !userMovedRecently() && (endedEarly(prevAt, relaid ?? 0) || (failed && endedEarly(prevAt, prevDur)))) {
       return onNativeFailedAdvance(prev, track.id, prevAt);
     }
     onNativeTrackChanged(track.id);
@@ -64,11 +66,11 @@ export function startPlayerBridge(): void {
       onPlaybackFailed();
     }
     // An item that could not be opened (a local file that is missing or unreadable) is reported as "end" at 0s: that is a failed
-    // song, which stays on screen with Retry, not a finished one that would start related songs.
+    // song, which stays on screen with Retry, not a finished one that would start related songs. Same for one that lost its file.
     const curDur = curTrack ? (playerState().queue.find((t) => t.id === curTrack)?.durationSec ?? 0) : 0;
-    const endedUnplayed = reason === 'end' && !!curTrack && audioFor !== curTrack && endedEarly(curPos, curDur);
+    const endedUnplayed = reason === 'end' && !!curTrack && (endedEarly(curPos, takeRelaid(curTrack) ?? 0) || (audioFor !== curTrack && endedEarly(curPos, curDur)));
     if (endedUnplayed) {
-      logWarn('bridge', `${curTrack} ended at ${curPos.toFixed(1)}s of ${curDur}s without making a sound; treating it as failed`);
+      logWarn('bridge', `${curTrack} ended at ${curPos.toFixed(1)}s of ${curDur}s; treating it as failed`);
       lastErrorAt = Date.now();
       onPlaybackFailed();
     } else if ((state === 'paused' || state === 'stopped') && reason === 'end') onQueueEnded(); // the last song ended: keep going with related songs

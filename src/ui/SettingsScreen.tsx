@@ -1,21 +1,25 @@
 import Constants from 'expo-constants';
 import Animated from 'react-native-reanimated';
 import { Platform, Pressable, Switch, Text, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { Icon } from './Icon';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 
 import { setReportHistory, signOut, syncYtLibrary, useAuth } from '../auth/store';
 import { removeAllDownloads, usedBytes, useDownloads } from '../downloads/manager';
 import { gbToBytes, LIMIT_OPTIONS_GB } from '../downloads/lru';
 import { setForcedOffline, useNet } from '../downloads/net';
 import { clearAutoCache, useAutoCache } from '../downloads/autoCache';
-import { AUTO_CACHE_OPTIONS_MB, setDownloadSettings, useDownloadSettings } from '../downloads/settings';
-import { AUDIO_LABEL, AUDIO_QUALITIES, VIDEO_LABEL, VIDEO_QUALITIES, type AudioQuality, type VideoQuality } from '../youtube/formats';
+import { AHEAD_MAX, AHEAD_MIN, AUTO_CACHE_OPTIONS_MB, setDownloadSettings, useDownloadSettings } from '../downloads/settings';
+import { AUDIO_LABEL, audioChoice, audioOptions, VIDEO_LABEL, VIDEO_QUALITIES, type AudioQuality, type VideoQuality } from '../youtube/formats';
 import { LANGUAGE_OPTIONS, REGION_OPTIONS, labelFor, setContentLocale, useContentLocale } from '../youtube/contentLocale';
+import { highQualitySeen } from '../youtube/resolver/quality';
 import { setQuality, useQuality } from '../youtube/resolver/qualitySettings';
 import { useStreamInfo } from '../youtube/resolver/streamInfo';
+import { DEVICE } from '../local/wording';
+import { clearListening } from '../mixes';
+import { MIX_SIZES, setMixSettings, useMixSettings } from '../mixes/settings';
 import { usePlayerStore } from '../player/store';
 import { PROVIDERS } from '../lyrics';
 import { THIRD_PARTY_NOTE, THIRD_PARTY_SOURCES, moveSource, toggleSource, useLyricsSources } from '../lyrics/settings';
@@ -104,6 +108,24 @@ function Pills<T extends string>({ label, options, labels, value, onPick }: { la
   );
 }
 
+function Stepper({ value, min, max, label, onChange }: { value: number; min: number; max: number; label: string; onChange: (n: number) => void }) {
+  const step = (d: number) => onChange(Math.min(max, Math.max(min, value + d)));
+  return (
+    <View
+      style={styles.stepper}
+      accessible
+      accessibilityRole="adjustable"
+      accessibilityLabel={label}
+      accessibilityValue={{ text: String(value) }}
+      accessibilityActions={[{ name: 'increment' }, { name: 'decrement' }]}
+      onAccessibilityAction={(e) => step(e.nativeEvent.actionName === 'increment' ? 1 : -1)}>
+      <IconButton name="minus" size={18} label={`Fewer: ${label}`} onPress={() => step(-1)} style={[styles.stepBtn, value <= min && styles.dim]} />
+      <Text style={styles.stepValue}>{value}</Text>
+      <IconButton name="plus" size={18} label={`More: ${label}`} onPress={() => step(1)} style={[styles.stepBtn, value >= max && styles.dim]} />
+    </View>
+  );
+}
+
 function ContentSection() {
   const { lang, region } = useContentLocale();
   const pick = (list: typeof LANGUAGE_OPTIONS, cur: string | undefined, label: string, set: (v: string | undefined) => void) => (
@@ -133,12 +155,13 @@ function QualitySection() {
   const now = useStreamInfo((s) => (nowId ? s.byId[nowId] : undefined));
   const lyricVideos = useVideoSettings((v) => v.allowLyric);
   const { theme } = useUnistyles();
+  const audio = audioOptions(highQualitySeen());
   const mobileAudio = { same: 'Same as Wi-Fi', ...AUDIO_LABEL } as Record<string, string>;
   const mobileVideo = { same: 'Same as Wi-Fi', ...VIDEO_LABEL } as Record<string, string>;
   return (
     <View style={styles.about}>
-      <Pills<AudioQuality> label="Audio quality" options={AUDIO_QUALITIES} labels={AUDIO_LABEL} value={q.audio} onPick={(v) => setQuality({ audio: v })} />
-      <Text style={styles.aboutText}>{now ? `Now playing: ${now}. ` : ''}{Platform.OS === 'ios' ? 'iPhone plays AAC only: Maximum is the best AAC YouTube offers (usually 128 kbps, 256 kbps when available).' : 'Maximum is the best audio YouTube offers.'} Applies from the next song.</Text>
+      <Pills<AudioQuality> label="Audio quality" options={audio} labels={AUDIO_LABEL} value={audioChoice(q.audio, audio)} onPick={(v) => setQuality({ audio: v })} />
+      <Text style={styles.aboutText}>{now ? `Now playing: ${now}. ` : ''}Best is the best AAC YouTube offers, usually 128 kbps (256 kbps with Premium). Data saver is about 48 kbps. Applies from the next song.</Text>
       <Pills<VideoQuality> label="Video quality" options={VIDEO_QUALITIES} labels={VIDEO_LABEL} value={q.video} onPick={(v) => setQuality({ video: v })} />
       <Text style={styles.aboutText}>Maximum plays up to 1080p. Applies from the next video.</Text>
       <View style={styles.srcRow}>
@@ -146,7 +169,7 @@ function QualitySection() {
         <Switch value={lyricVideos} onValueChange={setAllowLyric} accessibilityLabel="Use lyric videos when there is no music video" trackColor={{ true: theme.colors.accent }} />
       </View>
       <Text style={styles.aboutText}>Only a lyric video of the same song by the same artist is used. Change the video of one song from the player menu, Choose video.</Text>
-      <Pills<AudioQuality | 'same'> label="Audio on mobile data" options={['same', ...AUDIO_QUALITIES]} labels={mobileAudio} value={q.audioMobile} onPick={(v) => setQuality({ audioMobile: v })} />
+      <Pills<AudioQuality | 'same'> label="Audio on mobile data" options={['same', ...audio]} labels={mobileAudio} value={q.audioMobile === 'same' ? 'same' : audioChoice(q.audioMobile, audio)} onPick={(v) => setQuality({ audioMobile: v })} />
       <Pills<VideoQuality | 'same'> label="Video on mobile data" options={['same', ...VIDEO_QUALITIES]} labels={mobileVideo} value={q.videoMobile} onPick={(v) => setQuality({ videoMobile: v })} />
     </View>
   );
@@ -180,6 +203,20 @@ function DownloadsSection() {
       <Text style={styles.aboutText}>
         {`Songs you play are saved whole so they replay instantly and work offline. Used: ${fmtBytes(autoUsed)}. When full, songs you played once are removed first, then the least played; liked and often played songs stay longest. Songs you download yourself are not counted and never removed.`}
       </Text>
+      {st.autoCacheMb > 0 ? (
+        <>
+          <View style={styles.srcRow}>
+            <Text style={styles.title}>Songs to save ahead</Text>
+            <Stepper value={st.autoAhead} min={AHEAD_MIN} max={AHEAD_MAX} label="Songs to save ahead" onChange={(n) => setDownloadSettings({ autoAhead: n })} />
+          </View>
+          <Text style={styles.aboutText}>{`While a song plays, the next ${st.autoAhead === 1 ? 'song in the queue is' : `${st.autoAhead} songs in the queue are`} saved, about ${st.autoAhead * 4} MB.`}</Text>
+          <View style={styles.srcRow}>
+            <Text style={styles.title}>Save ahead on mobile data</Text>
+            <Switch value={st.aheadOnMobile} onValueChange={(v) => setDownloadSettings({ aheadOnMobile: v })} accessibilityLabel="Save ahead on mobile data" trackColor={{ true: theme.colors.accent }} />
+          </View>
+          <Text style={styles.aboutText}>{st.aheadOnMobile ? 'The same number of songs is saved on mobile data.' : 'Off: only the next song is saved on mobile data.'}</Text>
+        </>
+      ) : null}
       {autoUsed > 0 ? (
         <Pressable style={styles.btn} onPress={clearAutoCache} accessibilityRole="button" accessibilityLabel="Clear automatically saved songs">
           <Text style={[styles.btnText, { color: theme.colors.error }]}>Clear automatically saved songs</Text>
@@ -209,6 +246,29 @@ function DownloadsSection() {
           <Switch value={forced} onValueChange={setForcedOffline} accessibilityLabel="Force offline mode" trackColor={{ true: theme.colors.accent }} />
         </View>
       ) : null}
+    </View>
+  );
+}
+
+function MixesSection() {
+  const { theme } = useUnistyles();
+  const { learn, size } = useMixSettings();
+  return (
+    <View style={styles.about}>
+      <View style={styles.srcRow}>
+        <Text style={styles.title}>Learn from what I play</Text>
+        <Switch value={learn} onValueChange={(v) => setMixSettings({ learn: v })} accessibilityLabel="Learn from what I play" trackColor={{ true: theme.colors.accent }} />
+      </View>
+      <Text style={styles.aboutText}>Counts the songs you play, to make lists like Most played and Forgotten favourites. Kept on this {DEVICE} only, for up to 12 months.</Text>
+      <Pills<string> label="Songs in each list" options={MIX_SIZES.map(String)} labels={Object.fromEntries(MIX_SIZES.map((n) => [n, String(n)]))} value={String(size)} onPick={(v) => setMixSettings({ size: Number(v) })} />
+      <Pressable
+        style={styles.btn}
+        onPress={() => confirmSheet({ title: 'Clear listening data?', text: 'Play counts are deleted and Your Mixes start again. Your History, likes and playlists stay as they are.', label: 'Clear', onConfirm: clearListening })}
+        accessibilityRole="button"
+        accessibilityLabel="Clear listening data">
+        <Text style={[styles.btnText, { color: theme.colors.error }]}>Clear listening data</Text>
+      </Pressable>
+      <Text style={styles.aboutText}>Your History, likes and playlists stay as they are.</Text>
     </View>
   );
 }
@@ -249,6 +309,9 @@ function AppearanceSection() {
 const LICENSES = ['Expo and React Native (MIT)', 'react-native-nitro-player (MIT)', 'youtubei.js (MIT)', 'TanStack Query (MIT)', 'Unistyles (MIT)', 'Reanimated and Gesture Handler (MIT)', 'FlashList (MIT)', 'Figtree typeface (SIL OFL 1.1)', 'Lyrics: LRCLIB (lrclib.net) and YouTube Music'];
 
 export function SettingsScreen() {
+  /** `mixes` opens the page at Your Mixes. */
+  const { section } = useLocalSearchParams<{ section?: string }>();
+  const scroll = useRef<Animated.ScrollView>(null);
   const { theme } = useUnistyles();
   const { scrollY, onScroll } = useScrollY();
   const [about, setAbout] = useState(false);
@@ -261,7 +324,7 @@ export function SettingsScreen() {
   const [updatesOpen, setUpdatesOpen] = useState(false);
   return (
     <Screen top="header" mini>
-      <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={[styles.content, { paddingTop: topInset }]}>
+      <Animated.ScrollView ref={scroll} onScroll={onScroll} scrollEventThrottle={16} contentContainerStyle={[styles.content, { paddingTop: topInset }]}>
         <DegradedBanner />
         <View style={styles.row} accessible={false}>
           <Icon name="waveform" size={22} tintColor={theme.colors.textSecondary} style={styles.icon} />
@@ -301,6 +364,11 @@ export function SettingsScreen() {
           <DownloadsNote />
         </Pressable>
         {dlOpen ? <DownloadsSection /> : null}
+        <View style={styles.row} accessible={false} onLayout={(e) => section === 'mixes' && scroll.current?.scrollTo({ y: e.nativeEvent.layout.y - topInset, animated: false })}>
+          <Icon name="square.stack.fill" size={22} tintColor={theme.colors.textSecondary} style={styles.icon} />
+          <Text style={styles.title}>Your Mixes</Text>
+        </View>
+        <MixesSection />
         <Pressable style={styles.row} onPress={() => setLyricsOpen(!lyricsOpen)} accessibilityRole="button" accessibilityLabel="Lyrics sources">
           <Icon name="music.quarternote.3" size={22} tintColor={theme.colors.textSecondary} style={styles.icon} />
           <Text style={styles.title}>Lyrics sources</Text>
@@ -362,6 +430,9 @@ const styles = StyleSheet.create((theme) => ({
   srcNote: { color: theme.colors.textSecondary, ...theme.typography.caption },
   srcRow: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.lg, paddingVertical: theme.spacing.sm },
   dim: { opacity: 0.3 },
+  stepper: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
+  stepBtn: { width: 36, height: 36, borderRadius: 18, alignItems: 'center', justifyContent: 'center', backgroundColor: theme.colors.surfaceElevated },
+  stepValue: { minWidth: 24, textAlign: 'center', color: theme.colors.text, ...theme.typography.heading },
   iconBlock: { gap: 8, marginTop: 8 },
   iconRow: { flexDirection: 'row', gap: 12 },
   iconCell: { flex: 1, alignItems: 'center', gap: 6 },

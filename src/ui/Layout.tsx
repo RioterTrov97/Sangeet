@@ -123,12 +123,15 @@ export function SectionTitle({ title, action, onAction, first }: { title: string
   );
 }
 
-/** Square (or round) artwork with a title and one caption line. */
-export function Card({ art, title, subtitle, size = 140, round, onPress, onLongPress, label, busy }: { art: ArtworkModel[]; title: string; subtitle?: string; size?: number; round?: boolean; onPress: () => void; /** Opens the item's action sheet. */ onLongPress?: () => void; label?: string; /** Shows a spinner over the artwork while the tap is being handled. */ busy?: boolean }) {
+/** Cover sizes of the horizontal shelves: squares, large squares, artist circles and 16:9 videos (their width). */
+export const CARD = { cover: 156, large: 220, artist: 124, video: 240 } as const;
+
+/** Square (or round, or 16:9) artwork with a title and a caption. */
+export function Card({ art, cover, title, subtitle, size = CARD.cover, round, wide, onPress, onLongPress, label, busy }: { art: ArtworkModel[]; /** Replaces the artwork (a playlist's 2x2 cover, the Liked Songs tile, ...). */ cover?: ReactNode; title: string; subtitle?: string; size?: number; round?: boolean; /** 16:9 artwork, `size` wide. */ wide?: boolean; onPress: () => void; /** Opens the item's action sheet. */ onLongPress?: () => void; label?: string; /** Shows a spinner over the artwork while the tap is being handled. */ busy?: boolean }) {
   return (
     <Pressable onPress={onPress} onLongPress={onLongPress} delayLongPress={350} style={{ width: size }} accessibilityRole="button" accessibilityLabel={label ?? [title, subtitle].filter(Boolean).join(', ')}>
       <View>
-        <Artwork art={art} size={size} round={round} />
+        {cover ?? <Artwork art={art} size={size} round={round} wide={wide} />}
         {busy ? (
           <View style={[styles.cardBusy, round && { borderRadius: size / 2 }]}>
             <ActivityIndicator color="#fff" />
@@ -165,12 +168,12 @@ const styles = StyleSheet.create((theme, rt) => ({
   inlineTitle: { flex: 1, color: theme.colors.text, ...theme.typography.title },
   headerRight: { flexDirection: 'row', gap: theme.spacing.lg },
   large: { flex: 1, color: theme.colors.text, ...theme.typography.display },
-  sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xl, paddingBottom: theme.spacing.md },
+  sectionRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xxl, paddingBottom: theme.spacing.md },
   sectionFirst: { paddingTop: theme.spacing.sm },
   section: { color: theme.colors.text, ...theme.typography.title },
   action: { color: theme.colors.textSecondary, ...theme.typography.body },
-  cardTitle: { color: theme.colors.text, ...theme.typography.body, marginTop: theme.spacing.sm },
-  cardSub: { color: theme.colors.textSecondary, ...theme.typography.caption, marginTop: 2 },
+  cardTitle: { color: theme.colors.text, ...theme.typography.bodyLarge, marginTop: 10 },
+  cardSub: { color: theme.colors.textSecondary, ...theme.typography.body, marginTop: 2 },
   center: { textAlign: 'center' },
   tint: { position: 'absolute', top: 0, left: 0, right: 0 },
 }));

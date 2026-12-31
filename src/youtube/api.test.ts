@@ -2,9 +2,8 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Innertube } from 'youtubei.js/react-native';
 
-import { pickMoods, moodShelf } from '../home/discover';
+import { moodSongs } from '../home/discover';
 import { FALLBACK_MOODS, channelIdOf, getMoodPage, getSession, homeMorePage, parseCharts, parseExplore, regionFromLocale, getAlbum, getArtist, getHome, parseMoods, getPlaylist, getSearchSuggestions, getUpNext, search, searchAll, setSessionForTests } from './api';
-import type { Mood } from './api';
 import type { Track } from './models';
 
 jest.mock('../util/storage', () => ({ getJson: () => undefined, setJson: () => {}, storage: { getString: () => undefined, set: () => {}, remove: () => {} } }));
@@ -194,24 +193,16 @@ describe('home discovery parsers', () => {
     expect(parseCharts(fixture('explore'))).toEqual({ artists: [], playlists: [] });
   });
 
-  it('mood page: playlist carousels merge into one titled shelf', async () => {
+  it('mood page holds playlists only, so its songs come from the first one', async () => {
     await use('mood_chill');
     const shelves = await getMoodPage('ggMPOg1uX1JOQWZFeDByc2Jm');
-    const s = moodShelf('Chill', shelves)!;
-    expect(s.title).toBe('Chill');
-    expect(s.items.length).toBeGreaterThan(6);
-    expect(s.items.every((i) => i.kind === 'playlist')).toBe(true);
-    expect(new Set(s.items.map((i) => i.id)).size).toBe(s.items.length);
-  });
-
-  it('pickMoods: region genre first, then Chill / Workout / Party, capped', () => {
-    const tile = (title: string): Mood => ({ title, color: '', params: title });
-    const all = ['Chill', 'Party', 'Workout', 'Bollywood & Indian', 'K-Pop', 'Pop'].map(tile);
-    expect(pickMoods(all, 'IN').map((m) => m.title)).toEqual(['Bollywood & Indian', 'Chill', 'Workout', 'Party']);
-    expect(pickMoods(all, 'KR', 3).map((m) => m.title)).toEqual(['K-Pop', 'Chill', 'Workout']);
-    expect(pickMoods(all, 'US').map((m) => m.title)).toEqual(['Chill', 'Workout', 'Party']);
-    expect(pickMoods(FALLBACK_MOODS, 'IN').map((m) => m.title)).toEqual(['Chill', 'Workout', 'Party']);
-    expect(pickMoods([], 'IN')).toEqual([]);
+    expect(shelves.length).toBeGreaterThan(1);
+    const all = shelves.flatMap((s) => s.items);
+    expect(all.every((i) => i.kind === 'playlist')).toBe(true);
+    const asked: string[] = [];
+    const songs = await moodSongs(shelves, async (id) => (asked.push(id), Array.from({ length: 30 }, (_, i): Track => ({ kind: 'track', id: `${i}`, title: '', artists: [], artwork: [] }))));
+    expect(asked).toEqual([all[0].id]);
+    expect(songs).toHaveLength(20);
   });
 
   it('home more: pages continuation shelves and stops when there is no more', async () => {

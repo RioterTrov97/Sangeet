@@ -178,7 +178,7 @@ function backfillArt(): void {
 }
 
 let protectIds: () => ReadonlySet<string> = () => new Set();
-/** The queue tells us which songs must not be evicted (current and the next two). */
+/** The queue tells us which songs must not be evicted (current and the ones saved ahead). */
 export const setAutoCacheProtect = (fn: () => ReadonlySet<string>) => void (protectIds = fn);
 
 export function trimAutoCache(): void {

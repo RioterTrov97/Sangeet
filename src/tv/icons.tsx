@@ -26,6 +26,7 @@ const PATHS = {
   videoLyrics: 'M2 4v16h20V4H2zm13 14H4V6h11v12zm5 0h-3V6h3v12z',
   videoLyricsOverlay: 'M2 4v16h20V4H2zm18 14H4V6h16v12zM15 8h3v2h-3zm0 3h3v2h-3zm0 3h3v2h-3z',
   download: 'M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z',
+  plus: 'M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z',
   check: 'M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z',
   back: 'M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z',
   star: 'M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z',

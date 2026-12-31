@@ -60,16 +60,34 @@ export function ytLikedIds(db: Db): string[] {
 }
 
 /**
- * Non-destructive counterpart of replaceYtLiked: makes sure every track of `list` (newest first) has a liked row, refreshes the order of the
- * YT-sourced ones, and deletes only the YT-sourced rows named in `removeIds`. Local rows are never touched.
+ * Like times that put `ids` (newest first) in that order while moving known rows as little as possible: a known row keeps its time
+ * unless an older one in the list is newer than it; an unknown row goes right below the one above it (the top one gets `at`).
+ * So a song liked in the app, or only liked here, keeps its place between the account's likes.
  */
-export function applyYtLiked(db: Db, list: Track[], removeIds: string[]): void {
-  upsertTracks(db, list);
-  const at = now();
-  list.forEach((tr, i) => {
-    db.insert(t.liked).values({ trackId: tr.id, likedAt: at - i - 1, source: 'yt' }).onConflictDoNothing().run();
-    db.update(t.liked).set({ likedAt: at - i - 1 }).where(and(eq(t.liked.trackId, tr.id), eq(t.liked.source, 'yt'))).run();
+export function likeTimes(ids: string[], known: ReadonlyMap<string, number>, at: number): Map<string, number> {
+  const newestBelow = new Array<number>(ids.length);
+  let max = -Infinity;
+  for (let i = ids.length - 1; i >= 0; i--) newestBelow[i] = max = Math.max(max, known.get(ids[i]) ?? -Infinity);
+  const out = new Map<string, number>();
+  let above = at + 1;
+  ids.forEach((id, i) => {
+    above = known.has(id) ? Math.min(above - 1, newestBelow[i]) : above - 1;
+    out.set(id, above);
   });
+  return out;
+}
+
+/**
+ * Non-destructive counterpart of replaceYtLiked: makes sure every track of `list` (newest first) has a liked row, puts the rows in the
+ * account's order (see `likeTimes`), and deletes only the YT-sourced rows named in `removeIds`. Local rows stay local and are never deleted.
+ */
+export function applyYtLiked(db: Db, list: Track[], removeIds: string[], at = now()): void {
+  upsertTracks(db, list);
+  const known = new Map(db.select({ id: t.liked.trackId, at: t.liked.likedAt }).from(t.liked).all().map((r) => [r.id, r.at]));
+  for (const [trackId, likedAt] of likeTimes(list.map((tr) => tr.id), known, at)) {
+    if (!known.has(trackId)) db.insert(t.liked).values({ trackId, likedAt, source: 'yt' }).onConflictDoNothing().run();
+    else if (known.get(trackId) !== likedAt) db.update(t.liked).set({ likedAt }).where(eq(t.liked.trackId, trackId)).run();
+  }
   if (removeIds.length) db.delete(t.liked).where(and(eq(t.liked.source, 'yt'), inArray(t.liked.trackId, removeIds))).run();
 }
 
@@ -216,6 +234,20 @@ export function listPlaylists(db: Db): LocalPlaylist[] {
     });
 }
 
+/** The playlists made in the app that hold each of these songs. */
+export function playlistsWith(db: Db, trackIds: string[]): Map<string, { id: string; name: string }[]> {
+  const out = new Map<string, { id: string; name: string }[]>();
+  if (!trackIds.length) return out;
+  const rows = db
+    .select({ trackId: t.localPlaylistTracks.trackId, id: t.localPlaylists.id, name: t.localPlaylists.name })
+    .from(t.localPlaylistTracks)
+    .innerJoin(t.localPlaylists, eq(t.localPlaylists.id, t.localPlaylistTracks.playlistId))
+    .where(inArray(t.localPlaylistTracks.trackId, trackIds))
+    .all();
+  for (const r of rows) out.set(r.trackId, [...(out.get(r.trackId) ?? []), { id: r.id, name: r.name }]);
+  return out;
+}
+
 // ---- history ----
 
 export function addHistory(db: Db, track: Track, source?: string, at = now()): void {
@@ -279,6 +311,44 @@ export function patchDownload(db: Db, trackId: string, patch: Partial<Omit<Downl
 
 export function deleteDownload(db: Db, trackId: string): void {
   db.delete(t.downloads).where(eq(t.downloads.trackId, trackId)).run();
+  db.delete(t.downloadGroups).where(eq(t.downloadGroups.trackId, trackId)).run();
+}
+
+export type DownloadGroupRow = { kind: string; id: string; name: string; trackIds: string[] };
+export const SINGLE = { kind: 'single', id: 'single', name: '' } as const;
+
+/** Records that `trackIds` (in this order) were asked for with `group`. */
+export function addToDownloadGroup(db: Db, group: { kind: string; id: string; name: string }, trackIds: string[]): void {
+  trackIds.forEach((trackId, position) =>
+    db.insert(t.downloadGroups).values({ ...group, trackId, position }).onConflictDoUpdate({ target: [t.downloadGroups.kind, t.downloadGroups.id, t.downloadGroups.trackId], set: { name: group.name, position } }).run(),
+  );
+}
+
+/** Takes songs out of a group (all of it without `trackIds`) and returns the ones nothing else asks for any more. */
+export function removeFromDownloadGroup(db: Db, kind: string, id: string, trackIds?: string[]): string[] {
+  const g = and(eq(t.downloadGroups.kind, kind), eq(t.downloadGroups.id, id));
+  const only = trackIds && new Set(trackIds);
+  const gone = db.select({ trackId: t.downloadGroups.trackId }).from(t.downloadGroups).where(g).all().map((r) => r.trackId).filter((x) => !only || only.has(x));
+  for (const x of gone) db.delete(t.downloadGroups).where(and(g, eq(t.downloadGroups.trackId, x))).run();
+  return gone.filter((x) => !db.select({ k: t.downloadGroups.kind }).from(t.downloadGroups).where(eq(t.downloadGroups.trackId, x)).get());
+}
+
+/** Every group with its songs in order (older downloads without a position: the order they were saved). */
+export function downloadGroups(db: Db): DownloadGroupRow[] {
+  const rows = db
+    .select({ kind: t.downloadGroups.kind, id: t.downloadGroups.id, name: t.downloadGroups.name, trackId: t.downloadGroups.trackId })
+    .from(t.downloadGroups)
+    .leftJoin(t.downloads, eq(t.downloads.trackId, t.downloadGroups.trackId))
+    .orderBy(asc(t.downloadGroups.position), asc(t.downloads.updatedAt))
+    .all();
+  const m = new Map<string, DownloadGroupRow>();
+  for (const { trackId, ...g } of rows) {
+    const k = `${g.kind}:${g.id}`;
+    const have = m.get(k);
+    if (have) have.trackIds.push(trackId);
+    else m.set(k, { ...g, trackIds: [trackId] });
+  }
+  return [...m.values()];
 }
 
 export function downloadedTracks(db: Db): Track[] {

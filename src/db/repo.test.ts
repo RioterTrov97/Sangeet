@@ -1,7 +1,12 @@
+import Database from 'better-sqlite3';
+import { drizzle } from 'drizzle-orm/better-sqlite3';
+
 import { migrateFromMmkv } from './mmkvMigration';
 import { migrate, MIGRATIONS } from './migrations';
 import * as r from './repo';
+import * as schema from './schema';
 import { memoryDb } from './testDb';
+import type { Db } from './types';
 import type { Album, Playlist, Track } from '../youtube/models';
 
 const tr = (id: string, art = id): Track => ({ kind: 'track', id, title: `T ${id}`, artists: [{ name: 'A' }], artwork: [{ url: `u/${art}` }] });
@@ -37,6 +42,39 @@ describe('liked / saved', () => {
     r.clearYtRows(db);
     expect(r.likedTracks(db).map((x) => x.id)).toEqual(['local']);
     expect(r.savedItems(db).map((x) => x.id)).toEqual(['al']);
+  });
+});
+
+describe('applyYtLiked order', () => {
+  const ids = (db: ReturnType<typeof memoryDb>) => r.likedTracks(db).map((x) => x.id);
+  it('a song liked in the app stays on top when the account lists it first', () => {
+    const db = memoryDb();
+    r.applyYtLiked(db, [tr('y1'), tr('y2')], [], 100);
+    r.setLiked(db, tr('new'), true, 'local', 200);
+    r.applyYtLiked(db, [tr('new'), tr('y1'), tr('y2')], [], 300);
+    expect(ids(db)).toEqual(['new', 'y1', 'y2']);
+  });
+  it('a like only this phone has keeps its place, newer account likes go above it', () => {
+    const db = memoryDb();
+    r.applyYtLiked(db, [tr('y1')], [], 100);
+    r.setLiked(db, tr('mine'), true, 'local', 200);
+    r.applyYtLiked(db, [tr('y0'), tr('y1')], [], 300);
+    expect(ids(db)).toEqual(['y0', 'mine', 'y1']);
+  });
+  it('lifts likes an earlier version pushed to the bottom, and keeps them after sign-out', () => {
+    const db = memoryDb();
+    r.setLiked(db, tr('mine'), true, 'local', 10);
+    r.applyYtLiked(db, [tr('y1'), tr('y2')], [], 100);
+    r.applyYtLiked(db, [tr('y1'), tr('mine'), tr('y2')], [], 200);
+    expect(ids(db)).toEqual(['y1', 'mine', 'y2']);
+    r.clearYtRows(db);
+    expect(ids(db)).toEqual(['mine']);
+  });
+  it('follows the account when a song is liked again', () => {
+    const db = memoryDb();
+    r.applyYtLiked(db, [tr('a'), tr('b'), tr('c')], [], 100);
+    r.applyYtLiked(db, [tr('c'), tr('a'), tr('b')], [], 200);
+    expect(ids(db)).toEqual(['c', 'a', 'b']);
   });
 });
 
@@ -106,5 +144,34 @@ describe('MMKV migration', () => {
     expect(store['library.v1']).toBeUndefined();
     expect(migrateFromMmkv(db, kv)).toEqual({ liked: 0, saved: 0, history: 0 });
     expect(r.likedTracks(db)).toHaveLength(2);
+  });
+});
+
+describe('download groups', () => {
+  const dl = (db: ReturnType<typeof memoryDb>, ids: string[]) => ids.forEach((id) => r.upsertDownload(db, { trackId: id, state: 'done' }));
+  const P = { kind: 'playlist', id: 'p', name: 'Road' };
+  const A = { kind: 'album', id: 'a', name: 'Alb' };
+
+  it('a song can be in several; removing one keeps what the others need', () => {
+    const db = memoryDb();
+    dl(db, ['1', '2', '3']);
+    r.addToDownloadGroup(db, P, ['2', '1']);
+    r.addToDownloadGroup(db, A, ['2']);
+    r.addToDownloadGroup(db, r.SINGLE, ['3']);
+    expect(r.downloadGroups(db).find((g) => g.id === 'p')).toEqual({ ...P, trackIds: ['2', '1'] });
+    expect(r.removeFromDownloadGroup(db, 'playlist', 'p')).toEqual(['1']);
+    expect(r.removeFromDownloadGroup(db, 'album', 'a', ['x'])).toEqual([]);
+    expect(r.removeFromDownloadGroup(db, 'album', 'a')).toEqual(['2']);
+    r.deleteDownload(db, '3');
+    expect(r.downloadGroups(db)).toEqual([]);
+  });
+
+  it('downloads made before the table existed keep their playlist, or count as single songs', () => {
+    const db = drizzle(new Database(':memory:'), { schema }) as unknown as Db;
+    migrate(db, MIGRATIONS.slice(0, 2));
+    r.upsertDownload(db, { trackId: '1', state: 'done', groupKind: 'playlist', groupId: 'p', groupName: 'Road' });
+    r.upsertDownload(db, { trackId: '2', state: 'done' });
+    migrate(db);
+    expect(r.downloadGroups(db)).toEqual(expect.arrayContaining([{ ...P, trackIds: ['1'] }, { ...r.SINGLE, trackIds: ['2'] }]));
   });
 });

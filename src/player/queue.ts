@@ -24,6 +24,7 @@ import { ensureProxyAlive, prefetch, refreshStream, setPrefetchFilter, startProx
 import { failureHaltsQueue, failureMessage } from '../youtube/resolver/lastFailure';
 import * as model from './queueModel';
 import { isRemote, remoteRoute } from './remoteFlag';
+import { aheadProtected, saveAhead } from './saveAhead';
 import { startSeekHold } from './seekHold';
 import { restartsOpenVideo, videoFlag } from './videoFlag';
 import { activeSwap, endSwap, isSpuriousChange, restorePosition } from './swapGuard';
@@ -37,11 +38,8 @@ import { playerState, setPlayerState, usePlayerStore, type RepeatMode } from './
  */
 
 setPrefetchFilter((id) => isAvailableOffline(id) || isOffline());
-// The current song and the next two are never evicted from the automatic offline cache.
-setAutoCacheProtect(() => {
-  const s = playerState();
-  return new Set(s.queue.slice(Math.max(0, s.index), s.index + 3).map((t) => t.id));
-});
+// The current song and the ones saved ahead are never evicted from the automatic offline cache.
+setAutoCacheProtect(aheadProtected);
 
 let playlistId: string | undefined;
 let playlistSeq = 0;
@@ -262,7 +260,7 @@ export async function playNext(track: Track): Promise<void> {
   if (existing) await PlayerQueue.removeTrackFromPlaylist(playlistId!, track.id);
   await PlayerQueue.addTrackToPlaylist(playlistId!, toItem(track), index + 1);
   setPlayerState({ queue, index, userAdded: [...s.userAdded.filter((i) => i !== track.id), track.id], original: s.original ? model.append(s.original, [track]) : null });
-  prefetch(track.id);
+  void prefetch(track.id);
 }
 
 export async function addToQueue(track: Track): Promise<void> {
@@ -515,8 +513,7 @@ export function markSkipStart(): void {
 
 export function afterTrackChange(): void {
   const s = playerState();
-  const upcoming = s.queue.slice(s.index + 1, s.index + 3);
-  whenStartupReady(() => upcoming.forEach((t) => prefetch(t.id))); // TV: not during the first seconds after launch
+  whenStartupReady(saveAhead); // TV: not during the first seconds after launch
   if (model.needsRadio(s.queue, s.index, s.repeat) && !s.loadingRadio) void fillRadio();
 }
 

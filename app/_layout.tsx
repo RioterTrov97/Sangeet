@@ -42,9 +42,13 @@ export default function RootLayout() {
             <Stack.Screen name="settings" />
             <Stack.Screen name="history" />
             <Stack.Screen name="downloads" />
+            <Stack.Screen name="downloaded" />
+            <Stack.Screen name="mixes/index" />
+            <Stack.Screen name="mixes/[id]" />
             <Stack.Screen name="on-device" />
             <Stack.Screen name="diagnostics" />
             <Stack.Screen name="mood" />
+            <Stack.Screen name="pick-artists" />
             <Stack.Screen name="local/[id]" />
             <Stack.Screen name="signin" options={{ presentation: 'modal' }} />
             <Stack.Screen name="player" options={{ presentation: 'modal', statusBarHidden: false }} />

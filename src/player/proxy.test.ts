@@ -16,7 +16,7 @@ const mockResolve = jest.fn();
 jest.mock('../youtube/resolver/OnDeviceResolver', () => ({ OnDeviceResolver: jest.fn(() => ({ resolve: mockResolve })) }));
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports -- must load after the mocks above are initialised
-const { prefetch, refreshStream, startProxy, trackUrl } = require('./proxy') as typeof import('./proxy');
+const { prefetch, refreshStream, startProxy, takeRelaid, trackUrl } = require('./proxy') as typeof import('./proxy');
 
 const stream = { url: 'https://gv/x', mimeType: 'audio/mp4', contentLength: 100, expiresAt: 9e12, itag: 140, initRange: { start: 0, end: 631 }, indexRange: { start: 632, end: 1000 } };
 const flush = () => new Promise((r) => setTimeout(r, 0));
@@ -46,6 +46,17 @@ describe('lazy resolve bridge', () => {
     listeners[0]({ videoId: 'abc', requestId: 'r2', refresh: true });
     await flush();
     expect(mockResolve).toHaveBeenCalledWith('abc', expect.objectContaining({ fresh: true }));
+  });
+
+  it('notes once that a song changed from its plain file to segments', async () => {
+    mockResolve.mockResolvedValueOnce(stream).mockResolvedValueOnce({ ...stream, durationMs: 200_000, segments: [{ url: 'https://s/0', duration: 7 }] });
+    listeners[0]({ videoId: 'cut', requestId: 'c1', refresh: false });
+    await flush();
+    expect(takeRelaid('cut')).toBeUndefined();
+    listeners[0]({ videoId: 'cut', requestId: 'c2', refresh: true });
+    await flush();
+    expect(mockNative.fulfill).toHaveBeenLastCalledWith('c2', 'cut', expect.objectContaining({ segmentUrls: ['https://s/0'], segmentDurations: [7] }));
+    expect([takeRelaid('cut'), takeRelaid('cut')]).toEqual([200, undefined]);
   });
 
   it('rejects the request when resolving fails', async () => {

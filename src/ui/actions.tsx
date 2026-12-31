@@ -6,7 +6,7 @@ import { Alert, Share } from 'react-native';
 import { isSignedIn, syncYtLibrary, useAuth } from '../auth/store';
 import { addableYtPlaylists } from '../library/ytPlaylists';
 import { removeAutoCached, isAutoCached, autoCachedTracks } from '../downloads/autoCache';
-import { downloadedGroups, downloadTracks, getDownloadRow, removeDownload, retryDownload, downloadedTracks, type GroupInfo } from '../downloads/manager';
+import { downloadedCollections, downloadTracks, getDownloadRow, removeDownload, retryDownload, downloadedTracks, type GroupInfo } from '../downloads/manager';
 import { togglePin, isPinned } from '../library/pins';
 import { deleteLocalSong, isLocalId, localTracks } from '../local';
 import { importSongsFromFiles } from '../local/import';
@@ -36,6 +36,7 @@ import { addToYtPlaylist, createYtPlaylist, getAlbum, getArtist, getPlaylist } f
 import { queryClient } from '../youtube/queryClient';
 import type { Artwork, MusicItem, Track } from '../youtube/models';
 import { itemSubtitle, itemTitle } from './itemText';
+import { removeCollectionDownload } from './removeCollectionDownload';
 import { openAlbum, openArtist } from './nav';
 import { confirmAction, openActionSheet, type SheetAction, type SheetHeader, type SheetPage } from './sheet';
 import { DEVICE, FILES_NOTE, FROM_FILES, ON_THIS_DEVICE } from '../local/wording';
@@ -97,7 +98,7 @@ const groupOf = (e: Entry): GroupInfo | undefined =>
   e.kind === 'album' || e.kind === 'playlist' ? { kind: e.kind, id: e.id, name: entryTitle(e) } : e.kind === 'local' ? { kind: 'playlist', id: `local:${e.pl.id}`, name: e.pl.name } : e.kind === 'liked' ? { kind: 'liked', id: 'liked', name: 'Liked Songs' } : undefined;
 const hasDownloads = (e: Entry): boolean => {
   const g = groupOf(e);
-  return !!g && downloadedGroups().some((d) => d.kind === g.kind && d.id === g.id);
+  return !!g && downloadedCollections().some((d) => d.kind === g.kind && d.id === g.id);
 };
 const downloadAll = (e: Entry) =>
   withTracks(e, (all) => {
@@ -106,7 +107,7 @@ const downloadAll = (e: Entry) =>
     downloadTracks(tracks, groupOf(e));
     showNotice(`Downloading ${tracks.length} song${tracks.length === 1 ? '' : 's'}`);
   });
-const removeDownloads = (e: Entry) => withTracks(e, (tracks) => tracks.forEach((t) => removeDownload(t.id)));
+const removeDownloads = (e: Entry) => removeCollectionDownload(groupOf(e));
 
 export const shareLink = (e: Entry): string | undefined => {
   switch (e.kind) {
@@ -243,7 +244,7 @@ export function trackActions(track: Track): SheetAction[] {
               ]
             : [{ id: 'dl', label: 'Download', icon: 'arrow.down.circle', onPress: () => void downloadTracks([track]) }];
   return [
-    { id: 'like', label: liked ? 'Remove from Liked Songs' : 'Save in library', icon: liked ? 'heart.fill' : 'heart', onPress: () => void toggleLike(track) },
+    { id: 'like', label: liked ? 'Remove from Liked Songs' : 'Add to Liked Songs', icon: liked ? 'heart.fill' : 'heart', onPress: () => void toggleLike(track) },
     { id: 'next', label: 'Play next', icon: 'text.line.first.and.arrowtriangle.forward', onPress: () => void playNext(track) },
     { id: 'queue', label: 'Add to queue', icon: 'text.badge.plus', onPress: () => void addToQueue(track) },
     ...(knownVideoId(track) ? [{ id: 'watch', label: 'Watch video', icon: 'play.rectangle.fill' as const, onPress: () => {
@@ -292,7 +293,7 @@ export function entryActions(e: Entry, opts: { library?: boolean } = {}): SheetA
   const play: SheetAction = { id: 'play', label: 'Play', icon: 'play.fill', onPress: () => void playEntry(e) };
   const shuffle: SheetAction = { id: 'shuffle', label: 'Shuffle', icon: 'shuffle', onPress: () => void playEntry(e, true) };
   const dl: SheetAction[] = hasDownloads(e)
-    ? [{ id: 'undl', label: 'Remove downloads', icon: 'trash', onPress: () => void removeDownloads(e) }, { id: 'dl', label: 'Download all', icon: 'arrow.down.circle', onPress: () => void downloadAll(e) }]
+    ? [{ id: 'undl', label: 'Remove downloads', icon: 'trash', onPress: () => removeDownloads(e) }, { id: 'dl', label: 'Download all', icon: 'arrow.down.circle', onPress: () => void downloadAll(e) }]
     : [{ id: 'dl', label: 'Download all', icon: 'arrow.down.circle', onPress: () => void downloadAll(e) }];
   switch (e.kind) {
     case 'artist': {
@@ -312,7 +313,7 @@ export function entryActions(e: Entry, opts: { library?: boolean } = {}): SheetA
         shuffle,
         { id: 'next', label: 'Play next', icon: 'text.line.first.and.arrowtriangle.forward', onPress: () => void queueEntry(e, true) },
         { id: 'queue', label: 'Add to queue', icon: 'text.badge.plus', onPress: () => void queueEntry(e, false) },
-        { id: 'save', label: saved ? 'Remove from library' : 'Save to library', icon: saved ? 'heart.fill' : 'heart', onPress: () => toggleSaved(e as SavedItem) },
+        { id: 'save', label: saved ? 'Remove from library' : 'Save to library', icon: saved ? 'checkmark.circle.fill' : 'plus.circle', onPress: () => toggleSaved(e as SavedItem) },
         ...dl,
         { id: 'addpl', label: 'Add to playlist', icon: 'music.note.list', sub: addToPlaylistPage(() => loadTracks(e), entryTitle(e)) },
         ...pin,

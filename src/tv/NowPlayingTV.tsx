@@ -25,7 +25,8 @@ import { Icon, type IconName } from './icons';
 import { layoutForSwitch, lyricsKind, resolveLayout, sideVideoSize, usesVideo, type TvLayout } from './layout';
 import { LyricsView, type PlainScroller } from './LyricsView';
 import { LAYOUT_ICONS, LayoutPicker, QualityPicker, UpNextPanel, VideoPickerPanel } from './NowPlayingPanels';
-import { AUDIO_LABEL, VIDEO_LABEL } from '../youtube/formats';
+import { AUDIO_LABEL, audioChoice, audioOptions, VIDEO_LABEL } from '../youtube/formats';
+import { highQualitySeen } from '../youtube/resolver/quality';
 import { useQuality } from '../youtube/resolver/qualitySettings';
 import { lastVideoLyrics, setTvLayout, useTvPlayer } from './playerPrefs';
 import { tv } from './theme';
@@ -459,7 +460,7 @@ export function NowPlayingTV() {
         </View>
         <View style={st.group}>
           <Pill icon={LAYOUT_ICONS[pref]} label="Layout" onPress={() => setPicker(true)} preferred={restore === 'layout'} />
-          <Pill icon="settings" label={inVideo ? VIDEO_LABEL[qSet.video].replace('Maximum', 'Max') : AUDIO_LABEL[qSet.audio]} onPress={() => setQualityOpen(true)} preferred={restore === 'quality'} />
+          <Pill icon="settings" label={inVideo ? VIDEO_LABEL[qSet.video].replace('Maximum', 'Max') : AUDIO_LABEL[audioChoice(qSet.audio, audioOptions(highQualitySeen()))]} onPress={() => setQualityOpen(true)} preferred={restore === 'quality'} />
           {videoId && !inVideo ? <Pill icon="video" label="Watch video" onPress={() => (setTvLayout(layoutForSwitch(pref, 'video', lastVideoLyrics())), void watchVideo(track))} /> : null}
           {canChooseVideo(track) ? <Pill icon="video" label="Choose video" onPress={() => setChooseVid(true)} preferred={restore === 'video'} /> : null}
           <Pill icon="queue" label="Up next" onPress={() => setUpNext(true)} preferred={restore === 'queue'} />

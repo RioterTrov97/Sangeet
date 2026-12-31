@@ -5,7 +5,8 @@ import { THIRD_PARTY_NOTE, THIRD_PARTY_SOURCES, toggleSource, useLyricsSources }
 import { setMatchColors, usePaletteStore } from '../ui/palette/store';
 import { setAllowLyric, useVideoSettings } from '../video/settings';
 import { setBackgroundPlay, useBackgroundPlay } from './playerPrefs';
-import { AUDIO_LABEL, AUDIO_QUALITIES, VIDEO_LABEL, VIDEO_QUALITIES } from '../youtube/formats';
+import { AUDIO_LABEL, audioChoice, audioOptions, VIDEO_LABEL, VIDEO_QUALITIES } from '../youtube/formats';
+import { highQualitySeen } from '../youtube/resolver/quality';
 import { LANGUAGE_OPTIONS, REGION_OPTIONS, labelFor, setContentLocale, useContentLocale } from '../youtube/contentLocale';
 import { setQuality, useQuality } from '../youtube/resolver/qualitySettings';
 import { useStreamInfo } from '../youtube/resolver/streamInfo';
@@ -85,6 +86,8 @@ function UpdatesSection() {
 
 export function SettingsTV() {
   const q = useQuality();
+  const audio = audioOptions(highQualitySeen());
+  const audioNow = audioChoice(q.audio, audio);
   const nowId = usePlayerStore((s) => s.queue[s.index]?.id);
   const now = useStreamInfo((s) => (nowId ? s.byId[nowId] : undefined));
   const bg = useBackgroundPlay((s) => s.on);
@@ -98,7 +101,7 @@ export function SettingsTV() {
       <Toggle preferred label="Match colours to music" note="Tint backgrounds with the artwork colours" on={match} onPress={() => setMatchColors(!match)} />
       <Toggle label="Keep playing in background" note="Off: music pauses when you leave Sangeet" on={bg} onPress={() => setBackgroundPlay(!bg)} />
       <Text style={st.section}>Playback quality</Text>
-      <Choice label="Audio quality" note={now ? `Now playing: ${now}. Applies from the next song` : 'Maximum is the best AAC offered. Applies from the next song'} value={AUDIO_LABEL[q.audio]} onPress={() => setQuality({ audio: cycle(AUDIO_QUALITIES, q.audio) })} />
+      <Choice label="Audio quality" note={`${now ? `Now playing: ${now}. ` : ''}${audioNow === 'saver' ? 'Data saver: AAC, about 48 kbps' : audioNow === 'normal' ? 'Standard: AAC 128 kbps' : 'Best: the best AAC offered, usually 128 kbps'}. Applies from the next song`} value={AUDIO_LABEL[audioNow]} onPress={() => setQuality({ audio: cycle(audio, audioNow) })} />
       <Choice label="Video quality" note="Maximum uses the best stream this TV can decode. Applies from the next video" value={VIDEO_LABEL[q.video]} onPress={() => setQuality({ video: cycle(VIDEO_QUALITIES, q.video) })} />
       <Toggle label="Use lyric videos" note="When a song has no music video, play a lyric video of the same song by the same artist" on={lyricVideos} onPress={() => setAllowLyric(!lyricVideos)} />
       <Text style={st.section}>Content</Text>

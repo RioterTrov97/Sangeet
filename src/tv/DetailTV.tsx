@@ -92,7 +92,7 @@ export function AlbumTV({ id }: { id: string }) {
         <>
           <ActionButton label="Play" icon="play" primary preferred onPress={() => playAndOpen(tracks, 0, src, album.title)} />
           <ActionButton label="Shuffle" icon="shuffle" onPress={() => playAndOpen(tracks, 0, src, album.title, true)} />
-          <ActionButton label={saved ? 'Saved' : 'Save'} icon={saved ? 'heart' : 'heartOutline'} onPress={() => toggleSaved(album)} />
+          <ActionButton label={saved ? 'Saved' : 'Save'} icon={saved ? 'check' : 'plus'} onPress={() => toggleSaved(album)} />
         </>
       }
     />
@@ -123,7 +123,7 @@ export function PlaylistTV({ id }: { id: string }) {
         <>
           <ActionButton label="Play" icon="play" primary preferred onPress={() => playAndOpen(q.tracks, 0, src, p.title)} />
           <ActionButton label="Shuffle" icon="shuffle" onPress={() => playAndOpen(q.tracks, 0, src, p.title, true)} />
-          <ActionButton label={saved ? 'Saved' : 'Save'} icon={saved ? 'heart' : 'heartOutline'} onPress={() => toggleSaved(p)} />
+          <ActionButton label={saved ? 'Saved' : 'Save'} icon={saved ? 'check' : 'plus'} onPress={() => toggleSaved(p)} />
         </>
       }
     />
@@ -184,7 +184,7 @@ export function ArtistTV({ id }: { id: string }) {
             <View style={st.bandButtons}>
               <ActionButton label="Play" icon="play" primary preferred onPress={() => playAndOpen(data.topSongs, 0, src, artist.name)} />
               <ActionButton label="Shuffle" icon="shuffle" onPress={() => playAndOpen(data.topSongs, 0, src, artist.name, true)} />
-              <ActionButton label={following ? 'Following' : 'Follow'} icon={following ? 'heart' : 'heartOutline'} onPress={() => toggleFollow(artist)} />
+              <ActionButton label={following ? 'Following' : 'Follow'} icon={following ? 'check' : 'plus'} onPress={() => toggleFollow(artist)} />
             </View>
           </View>
         </View>

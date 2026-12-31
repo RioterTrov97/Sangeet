@@ -11,13 +11,9 @@ import { playerState } from '../player/store';
 import { getJson, setJson } from '../util/storage';
 import type { MusicItem, SearchType } from '../youtube/models';
 import { useIsOffline } from '../downloads/net';
-import { Image } from 'expo-image';
-import type { Mood } from '../youtube/api';
-import { tileColor } from './palette/tiles';
-import Svg, { Path } from 'react-native-svg';
-import { moodIcon, tileShapes } from './moodTileArt';
+import { MoodTile } from './MoodTile';
 import { useMoods, useSearchAll, useSearchSuggestions, useSearchType } from '../youtube/queries';
-import { loadMoodArt, prefetchMood, useMoodArt } from '../search/moodArt';
+import { loadMoodArt } from '../search/moodArt';
 import { Chip } from './Controls';
 import { MusicItemRow } from './ItemRow';
 import { Screen, SectionTitle, TabHeader, useTabTop } from './Layout';
@@ -296,27 +292,6 @@ function MicButton({ voice }: { voice: ReturnType<typeof useVoiceSearch> }) {
   );
 }
 
-function MoodTile({ mood, onPress }: { mood: Mood; onPress: () => void }) {
-  // The picture is saved on the device and filled in one page at a time (loadMoodArt), never 35 fetches at once.
-  const url = useMoodArt(mood.params);
-  const color = tileColor(mood.title, mood.color);
-  const shapes = useMemo(() => tileShapes(mood.title, color), [mood.title, color]);
-  return (
-    <Pressable style={[styles.mood, { backgroundColor: color }]} onPressIn={() => prefetchMood(mood.params)} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Browse ${mood.title}`}>
-      <Svg style={StyleSheet.absoluteFill} viewBox="0 0 100 80" preserveAspectRatio="xMidYMid slice" pointerEvents="none">
-        {shapes.map((sh, i) => (
-          <Path key={i} d={sh.d} fill={sh.fill} fillOpacity={sh.opacity} />
-        ))}
-      </Svg>
-      <Icon name={moodIcon(mood.title) as never} size={18} tintColor="rgba(255,255,255,0.85)" style={styles.moodIcon} />
-      <Text style={styles.moodText} numberOfLines={2}>
-        {mood.title}
-      </Text>
-      {url ? <Image source={{ uri: url }} style={styles.moodArt} contentFit="cover" /> : null}
-    </Pressable>
-  );
-}
-
 function TopResult({ item, onOpen }: { item: MusicItem; onOpen: () => void }) {
   return (
     <Pressable
@@ -374,10 +349,6 @@ const styles = StyleSheet.create((theme) => ({
   suggestionText: { flex: 1, color: theme.colors.text, ...theme.typography.bodyLarge },
   moods: { flexDirection: 'row', flexWrap: 'wrap', gap: 14, paddingHorizontal: theme.spacing.lg },
   moodsTop: { paddingTop: theme.spacing.sm },
-  mood: { width: '47.5%', aspectRatio: 1.6, borderRadius: theme.radii.md, padding: 14, overflow: 'hidden', justifyContent: 'space-between' },
-  moodIcon: { width: 18, height: 18 },
-  moodText: { color: '#fff', ...theme.typography.title, fontWeight: '800', fontSize: 20, lineHeight: 24, maxWidth: '75%' },
-  moodArt: { position: 'absolute', right: -14, bottom: -10, width: 72, height: 72, borderRadius: 6, transform: [{ rotate: '25deg' }], shadowColor: '#000', shadowOpacity: 0.4, shadowRadius: 6, shadowOffset: { width: 0, height: 3 } },
   topHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'flex-start' },
   topMore: { marginTop: -8, marginRight: -8 },
   top: { marginHorizontal: theme.spacing.lg, padding: theme.spacing.lg, gap: theme.spacing.sm, borderRadius: theme.radii.md, backgroundColor: theme.colors.surfaceHigh },

@@ -8,7 +8,7 @@ export type Platform = 'ios' | 'android';
 
 export const AUDIO_QUALITIES: AudioQuality[] = ['max', 'high', 'normal', 'saver'];
 export const VIDEO_QUALITIES: VideoQuality[] = ['max', '2160', '1440', '1080', '720', '480', '360'];
-export const AUDIO_LABEL: Record<AudioQuality, string> = { max: 'Maximum', high: 'High', normal: 'Normal', saver: 'Data saver' };
+export const AUDIO_LABEL: Record<AudioQuality, string> = { max: 'Best', high: 'Standard', normal: 'Standard', saver: 'Data saver' };
 export const VIDEO_LABEL: Record<VideoQuality, string> = { max: 'Maximum', '2160': '2160p (4K)', '1440': '1440p', '1080': '1080p', '720': '720p', '480': '480p', '360': '360p' };
 
 /** The subset of a youtubei.js format the rules need. */
@@ -49,6 +49,17 @@ export function selectAudio<T extends FormatMeta>(formats: T[], quality: AudioQu
   }
   const sorted = [...ok].sort(byBitrate);
   return quality === 'saver' ? sorted[sorted.length - 1] : sorted[0];
+}
+
+/**
+ * The audio choices that really differ: Best and Data saver, plus Standard once YouTube has offered this account something
+ * better than the usual AAC 128 kbps (itag 141, Premium); without it Best and Standard are the same stream.
+ */
+export const audioOptions = (betterOffered: boolean): AudioQuality[] => (betterOffered ? ['max', 'normal', 'saver'] : ['max', 'saver']);
+/** The choice to show as selected for a stored setting (earlier versions also had "High" and "Normal"). */
+export function audioChoice(stored: AudioQuality, options: readonly AudioQuality[]): AudioQuality {
+  if (options.includes(stored)) return stored;
+  return options.includes('normal') ? 'normal' : 'max';
 }
 
 /** Height cap of a video setting; `max` is unbounded (the device caps decide). */

@@ -22,6 +22,11 @@ export type StreamInfoForProxy = {
   bitrate?: number;
   /** Android DASH manifest. */
   durationMs?: number;
+  /** A low-quality stand-in: played, never saved. */
+  temporary?: boolean;
+  /** HLS segments (whole files, in order) and their lengths in seconds. When set, `url` is only good for the first MiB. */
+  segmentUrls?: string[];
+  segmentDurations?: number[];
 };
 
 export type ResolveRequest = { videoId: string; requestId: string; /** True when the proxy got a 403 and the cached URL must not be reused. */ refresh: boolean };
@@ -47,6 +52,8 @@ type StreamProxyNative = {
   setSimulateOffline?(on: boolean): void;
   /** Budget in bytes for background song downloads (0 = off). */
   cacheConfigure(bytes: number): void;
+  /** Songs that may be saved whole: the current one and those to save ahead (null = every song that is requested). Missing in older builds. */
+  setSaveable?(ids: string[] | null): void;
   /** Every finished cached song (lastUsed in epoch ms). */
   cacheList(): { id: string; bytes: number; lastUsed: number }[];
   cacheDelete(videoId: string): void;
@@ -55,6 +62,8 @@ type StreamProxyNative = {
   cacheLookup(videoId: string): { path: string; bytes: number } | null;
   /** Background URLSession download in 4 MB Range tasks: resumable, survives app suspension. */
   bgDownloadStart(id: string, spec: BgDownloadSpec): void;
+  /** iOS: saves a song that comes in segments to `destPath` as one m4a; reports through the onDownload… events. */
+  saveSegments?(id: string, info: StreamInfoForProxy, destPath: string): void;
   bgDownloadCancel(id: string): void;
   bgDownloadStatus(): BgDownloadStatus[];
   /** iOS: title / artist / album / duration of a local audio file; the cover bytes are written to `artworkOut` (a path, not a uri). Android: the same through MediaMetadataRetriever. */
@@ -62,6 +71,8 @@ type StreamProxyNative = {
   /** Loads the extractor page into the headless native WKWebView (see ExtractorWebView.swift). */
   extractorLoad(html: string, baseUrl: string): void;
   extractorEval(js: string): void;
+  /** Saving failed, or the song cannot be saved. */
+  addListener(event: 'onSongNotSaved', listener: (e: { id: string }) => void): EventSubscription;
   addListener(event: 'onSongCached', listener: (e: { id: string }) => void): EventSubscription;
   addListener(event: 'onDownloadProgress', listener: (e: { id: string; bytes: number; total: number }) => void): EventSubscription;
   addListener(event: 'onDownloadDone', listener: (e: { id: string; bytes: number }) => void): EventSubscription;

@@ -177,7 +177,7 @@ export function ArtistScreen() {
               {all ? 'Show less' : 'Show more'}
             </Text>
           ) : (
-            <Shelf title={item.title} items={item.items} source={src} size={item.title === 'Fans also like' ? 120 : 140} />
+            <Shelf title={item.title} items={item.items} source={src} />
           )
         }
         ListFooterComponent={<View style={styles.footer} />}

@@ -7,6 +7,7 @@ Sangeet is a music player for iPhone. This page says what the app stores on your
 ## What stays on your device
 
 - **Your library**: likes, saved albums, followed artists, playlists, recent searches, play history and settings are stored in a local database and local storage on your iPhone.
+- **Play counts**: to make Your Mixes, the app counts which songs you play and skip. The counts stay on your iPhone for up to 12 months. You can turn this off or clear them in Settings.
 - **Downloads and cache**: songs you download, and songs the app caches while you listen, are files in the app's storage on your iPhone. You can delete them in the app (Settings) or by deleting the app.
 - **Songs from this iPhone**: audio files you import from the Files app are copied into the app's Documents/Music folder. Their tags and cover art are read on the device.
 - **Sign-in**: if you choose to sign in, you do it on Google's own sign-in page shown inside the app. Sangeet never sees your password. After sign-in the app stores the resulting session cookies in the iOS keychain on your iPhone, and uses them only to talk to YouTube Music as you. Signing out removes them.

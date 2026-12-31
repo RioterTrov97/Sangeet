@@ -26,6 +26,8 @@ export type StreamInfo = {
   bitrate?: number;
   /** approx_duration_ms of the format (DASH manifest). */
   durationMs?: number;
+  /** YouTube's HLS manifest for the same video, when the client gets one. */
+  hlsUrl?: string;
   client: string;
   userAgent: string;
   timings: Record<string, number>;

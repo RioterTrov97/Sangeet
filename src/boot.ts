@@ -18,6 +18,7 @@ import { startPaletteSync } from './ui/palette/store';
 import { startVideoController } from './video/controller';
 import { startNowPlayingButtons } from './player/nowPlayingButtons';
 import { startPlayerBridge } from './player/bridge';
+import { startPlayLog } from './player/playLog';
 import { startNotificationPermission } from './player/notifyPermission';
 import { ensurePlayerReady, restoreAtLaunch, restoreQueue, startPersisting } from './player/queue';
 import { Platform } from 'react-native';
@@ -49,6 +50,7 @@ if (Platform.isTV) {
 } else {
   startDownloads();
   startAutoCache();
+  startPlayLog();
   setSavedArtwork(savedArtworkUrl);
   // Songs from this iPhone: creates Documents/Music (shows in Files) and scans it now and whenever the app becomes active.
   setLyricsSidecar(localLrcText);

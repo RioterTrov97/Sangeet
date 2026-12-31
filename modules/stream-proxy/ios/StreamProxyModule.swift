@@ -4,15 +4,23 @@ import Foundation
 public class StreamProxyModule: Module {
   private let server = ProxyServer.shared
 
+  private static func segments(_ info: [String: Any]) -> [URL] {
+    ((info["segmentUrls"] as? [Any]) ?? []).compactMap { ($0 as? String).flatMap { URL(string: $0) } }
+  }
+  private static func durations(_ info: [String: Any]) -> [Double] {
+    ((info["segmentDurations"] as? [Any]) ?? []).map { ($0 as? NSNumber)?.doubleValue ?? 0 }
+  }
+
   public func definition() -> ModuleDefinition {
     Name("StreamProxy")
-    Events("onSongCached", "onResolveRequest", "onExtractorMessage", "onExtractorReset", "onDownloadProgress", "onDownloadDone", "onDownloadFailed")
+    Events("onSongCached", "onSongNotSaved", "onResolveRequest", "onExtractorMessage", "onExtractorReset", "onDownloadProgress", "onDownloadDone", "onDownloadFailed")
 
     OnCreate {
       self.server.onResolveRequest = { [weak self] videoId, requestId, refresh in
         self?.sendEvent("onResolveRequest", ["videoId": videoId, "requestId": requestId, "refresh": refresh])
       }
       self.server.onCached = { [weak self] id in self?.sendEvent("onSongCached", ["id": id]) }
+      self.server.onNotSaved = { [weak self] id in self?.sendEvent("onSongNotSaved", ["id": id]) }
       let dl = BackgroundDownloader.shared
       dl.onProgress = { [weak self] id, bytes, total in self?.sendEvent("onDownloadProgress", ["id": id, "bytes": bytes, "total": total]) }
       dl.onDone = { [weak self] id, bytes in self?.sendEvent("onDownloadDone", ["id": id, "bytes": bytes]) }
@@ -53,7 +61,9 @@ public class StreamProxyModule: Module {
         initStart: num("initStart"), initEnd: num("initEnd"),
         indexStart: num("indexStart"), indexEnd: num("indexEnd"),
         codecs: info["codecs"] as? String ?? "",
-        width: max(0, num("width")), height: max(0, num("height")), bitrate: max(0, num("bitrate")))
+        width: max(0, num("width")), height: max(0, num("height")), bitrate: max(0, num("bitrate")),
+        temporary: info["temporary"] as? Bool ?? false,
+        segments: Self.segments(info), durations: Self.durations(info))
       if let rid = requestId { self.server.fulfill(requestId: rid, stream: stream) }
       else { self.server.prime(id: videoId, stream: stream) }
     }
@@ -71,12 +81,32 @@ public class StreamProxyModule: Module {
         total: (spec["total"] as? NSNumber)?.int64Value ?? 0, partPath: part, destPath: dest)
     }
 
-    Function("bgDownloadCancel") { (id: String) in BackgroundDownloader.shared.cancel(id: id) }
+    /// Saves a song that comes in segments to `destPath` as one m4a (see ProxyServer.saveSegments).
+    Function("saveSegments") { (id: String, info: [String: Any], destPath: String) in
+      guard let urlString = info["url"] as? String, let url = URL(string: urlString) else { return }
+      let num = { (k: String) -> Int64 in (info[k] as? NSNumber)?.int64Value ?? -1 }
+      let stream = ProxyStream(
+        url: url, length: num("contentLength"), mime: "audio/mp4", userAgent: info["userAgent"] as? String ?? "",
+        expiresAt: Double(num("expiresAt")) / 1000, segments: Self.segments(info), durations: Self.durations(info))
+      let dl = BackgroundDownloader.shared
+      self.server.saveSegments(id: id, stream: stream, to: destPath,
+                               progress: { dl.onProgress?(id, $0, $1) },
+                               done: { dl.onDone?(id, $0) },
+                               failed: { dl.onFailed?(id, $0, false) })
+    }
+
+    Function("bgDownloadCancel") { (id: String) in
+      self.server.cancelSave(id: id)
+      BackgroundDownloader.shared.cancel(id: id)
+    }
 
     Function("bgDownloadStatus") { () -> [[String: Any]] in BackgroundDownloader.shared.status() }
 
     /// Budget for background song downloads in bytes (0 = off). Finished songs are ranked and trimmed by JS.
     Function("cacheConfigure") { (bytes: Double) in self.server.cache.capBytes = Int64(bytes) }
+
+    /// Songs that may be saved whole: the current one and those to save ahead (null = every song that is requested).
+    Function("setSaveable") { (ids: [String]?) in self.server.setSaveable(ids) }
 
     /// Every finished song: [{id, bytes, lastUsed}] (lastUsed in epoch ms).
     Function("cacheList") { () -> [[String: Any]] in

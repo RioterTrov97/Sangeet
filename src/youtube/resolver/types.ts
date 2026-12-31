@@ -21,6 +21,10 @@ export type ResolvedStream = {
   height?: number;
   bitrate?: number;
   durationMs?: number;
+  /** The song or video as short files played in order (HLS); `url` then only serves the first MiB. */
+  segments?: { url: string; duration: number }[];
+  /** The low-quality last resort: play it, but keep it nowhere. */
+  temporary?: boolean;
 };
 
 export interface StreamResolver {
