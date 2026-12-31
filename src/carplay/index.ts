@@ -1,7 +1,10 @@
 import { Platform } from 'react-native';
 import { CarPlayHelper, type CarPlayListTemplate } from 'react-native-nitro-player';
 
+import { carPlaySearch } from '../../modules/carplay-search';
+import SiriMedia from '../../modules/siri-media';
 import { downloadedGroups, downloadedTracks, useDownloads } from '../downloads/manager';
+import { isOffline } from '../downloads/net';
 import { localTracks } from '../local';
 import { libraryItems } from '../library/items';
 import { libraryState, localPlaylistTracks, useLibraryStore } from '../library/store';
@@ -9,10 +12,11 @@ import { getHistory, onHistoryChange, recentAlbums } from '../player/history';
 import { prefetch } from '../player/proxy';
 import { playTracksLocal as playTracks, resumePlayback } from '../player/queue';
 import { playerState, usePlayerStore } from '../player/store';
+import { addRecent } from '../search/recent';
 import { handleSiriIntent } from '../siri/handler';
-import { getJson } from '../util/storage';
+import { getJson, setJson } from '../util/storage';
 import { log, logWarn } from '../util/log';
-import { getAlbum, getArtist, getHome, getPlaylist } from '../youtube/api';
+import { getAlbum, getArtist, getHome, getPlaylist, search } from '../youtube/api';
 import type { Shelf, Track } from '../youtube/models';
 import { queryClient, restoreQueryCache } from '../youtube/queryClient';
 import {
@@ -20,6 +24,7 @@ import {
   buildArtist,
   buildDownloads,
   buildHome,
+  buildNoKeyboard,
   buildLibrary,
   type LibraryData,
   buildLibraryAlbums,
@@ -30,12 +35,14 @@ import {
   buildPlaylist,
   buildRecents,
   buildRoot,
+  buildSearchResults,
   parseOpenId,
   parseRowId,
   quickPicks,
   type HomeData,
   type DownloadsData,
 } from './templates';
+import { createCarSearch } from './search';
 
 /**
  * CarPlay wiring. `setupCarPlay()` runs at module scope from `src/boot.ts`, so it also runs when CarPlay launches the
@@ -87,6 +94,43 @@ export const album = (id: string) => cached(['yt', 'album', id], () => getAlbum(
 export const artist = (id: string) => cached(['yt', 'artist', id], () => getArtist(id));
 export const playlist = (id: string) => cached(['yt', 'cp-playlist', id], () => fetchPlaylist(id));
 
+// ---- search ----
+
+/** Shared with the phone's search screen (src/ui/SearchScreen.tsx) and Android Auto. */
+const RECENT_KEY = 'search.recent';
+const recentSearches = (): string[] => getJson<string[]>(RECENT_KEY) ?? [];
+const canSearch = !!carPlaySearch?.supported;
+const canSiri = SiriMedia.entitled === true;
+const hasTiles = Platform.OS === 'ios' && parseInt(String(Platform.Version), 10) >= 26;
+
+const warnSearch = (e: unknown) => logWarn('carplay', `search: ${msg(e)}`);
+
+const carSearch = createCarSearch({
+  resolve: (id, rows) => void carPlaySearch?.resolve(id, rows).catch(warnSearch),
+  finishSelect: (id) => void carPlaySearch?.finishSelect(id).catch(warnSearch),
+  search: async (q) => (await search(q, 'song')).items.filter((x): x is Track => x.kind === 'track'),
+  offlineSongs: () => [...downloadedTracks(), ...localTracks()],
+  isOffline,
+  recent: recentSearches,
+  siri: canSiri,
+  remember: (q) => {
+    setJson(RECENT_KEY, addRecent(recentSearches(), q));
+    CarPlayHelper.reload('home');
+  },
+  play: (t) => playTracks([t], 0, { source: 'search' }),
+  showNowPlaying: () => CarPlayHelper.showNowPlaying(),
+  showResults: (q, tracks) => CarPlayHelper.push(buildSearchResults(q, tracks, isOffline())),
+  warn: (m) => logWarn('carplay', m),
+});
+
+/** Shows the keyboard; when the car or CarPlay does not allow it, a plain list with the recent searches. */
+async function openSearch(): Promise<void> {
+  const state = (await carPlaySearch?.open().catch(msg)) ?? 'missing';
+  if (state === 'opened') return log('carplay', 'search opened');
+  logWarn('carplay', `search not shown: ${state}`);
+  CarPlayHelper.push(buildNoKeyboard(recentSearches(), state === 'keyboardOff', canSiri));
+}
+
 // ---- loaders ----
 
 function resumeInfo(): HomeData['resume'] {
@@ -105,7 +149,18 @@ async function loadHome(): Promise<CarPlayListTemplate> {
     offline = true;
     logWarn('carplay', 'home unavailable', msg(e));
   }
-  return buildHome({ shelves, resume: resumeInfo(), recents, recentAlbums: recentAlbums(recents), offline, recentSearches: getJson<string[]>('search.recent') ?? [] });
+  return buildHome({
+    shelves,
+    resume: resumeInfo(),
+    recents,
+    recentAlbums: recentAlbums(recents),
+    offline,
+    recentSearches: recentSearches(),
+    search: canSearch,
+    siri: canSiri,
+    likedCount: libraryState().liked.length,
+    tiles: hasTiles,
+  });
 }
 
 /** Real library data: liked tracks, saved playlists, and saved + recently played albums/artists. */
@@ -185,6 +240,8 @@ async function resolveContext(ctx: string): Promise<{ tracks: Track[]; source: s
   const kind = ctx.slice(0, cut);
   const id = ctx.slice(cut + 1);
   switch (kind) {
+    case 'search':
+      return { tracks: await carSearch.find(id), source: 'search' };
     case 'home': {
       const shelves = await homeShelves();
       const qp = quickPicks(shelves);
@@ -203,13 +260,14 @@ async function resolveContext(ctx: string): Promise<{ tracks: Track[]; source: s
 async function playRow(id: string): Promise<void> {
   const a = parseRowId(id);
   switch (a.kind) {
+    case 'find':
+      return openSearch();
+    case 'info':
+      return;
     case 'resume': {
       if (await resumePlayback()) CarPlayHelper.showNowPlaying();
       return;
     }
-    case 'siri':
-      if ((await handleSiriIntent({})) === 'success') CarPlayHelper.showNowPlaying();
-      return;
     case 'recentSearch':
       if ((await handleSiriIntent({ mediaName: a.query, mediaType: 'song' })) === 'success') CarPlayHelper.showNowPlaying();
       return;
@@ -250,14 +308,21 @@ export function setupCarPlay(): void {
     log('carplay', `select ${id} in ${templateId}`);
     playRow(id).catch((e) => logWarn('carplay', `select ${id} failed`, msg(e)));
   });
+  carPlaySearch?.addListener('onQuery', (e) => carSearch.onQuery(e.id, e.text));
+  carPlaySearch?.addListener('onSelect', (e) => void carSearch.onSelect(e.id, e.row));
+  carPlaySearch?.addListener('onRefused', (e) => {
+    logWarn('carplay', `search refused: ${e.reason}`);
+    CarPlayHelper.push(buildNoKeyboard(recentSearches(), false, canSiri));
+  });
+  carPlaySearch?.addListener('onSubmit', (e) => void carSearch.onSubmit(e.text));
   CarPlayHelper.set(buildRoot());
 
   // Plain subscription instead of useCarPlayConnection: there is no React tree on a CarPlay-only launch.
   CarPlayHelper.onConnectionChange((connected) => {
     log('carplay', connected ? 'connected' : 'disconnected');
-    if (connected) void warmUp();
+    if (connected) onConnect();
   });
-  if (CarPlayHelper.isConnected()) void warmUp();
+  if (CarPlayHelper.isConnected()) onConnect();
 
   // Keep "Continue" and "Recents" honest without redrawing on every progress tick.
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -271,7 +336,7 @@ export function setupCarPlay(): void {
     if (cur !== prev.queue[prev.index]?.id || (s.status === 'playing') !== (prev.status === 'playing')) refreshSoon('home');
   });
   onHistoryChange(() => refreshSoon('recents', 'library'));
-  useLibraryStore.subscribe(() => refreshSoon('library'));
+  useLibraryStore.subscribe(() => refreshSoon('library', 'home'));
   let dlRev = 0;
   useDownloads.subscribe((s) => {
     if (s.rev !== dlRev) {
@@ -280,6 +345,11 @@ export function setupCarPlay(): void {
     }
   });
   log('carplay', 'templates registered');
+}
+
+function onConnect(): void {
+  void carPlaySearch?.prepare().catch(warnSearch);
+  void warmUp();
 }
 
 /** On connect with nothing playing: resolve the likely first track (Continue, else first quick pick) ahead of the tap. */

@@ -36,6 +36,23 @@ describe('app config build flags', () => {
     else process.env.SANGEET_SCREENSHOTS = saved.shots;
   });
 
+  it('has the CarPlay entitlement by default, and not with SANGEET_CARPLAY=0 or a free team', () => {
+    const names = ['SANGEET_CARPLAY', 'SANGEET_FREE_TEAM'] as const;
+    const before = names.map((n) => process.env[n]);
+    const entitled = () => (load() as { ios?: { entitlements?: Record<string, unknown> } }).ios?.entitlements?.['com.apple.developer.carplay-audio'];
+    names.forEach((n) => delete process.env[n]);
+    expect(entitled()).toBe(true);
+    process.env.SANGEET_CARPLAY = '0';
+    expect(entitled()).toBeUndefined();
+    process.env.SANGEET_CARPLAY = '1';
+    process.env.SANGEET_FREE_TEAM = '1';
+    expect(entitled()).toBeUndefined();
+    names.forEach((n, i) => {
+      if (before[i] === undefined) delete process.env[n];
+      else process.env[n] = before[i];
+    });
+  });
+
   it('has Android Auto on by default and off with SANGEET_ANDROID_AUTO=0', () => {
     const saved = process.env.SANGEET_ANDROID_AUTO;
     delete process.env.SANGEET_ANDROID_AUTO;

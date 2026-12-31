@@ -4,6 +4,7 @@
 #   scripts/device-build.sh ios [ref]     -> <root>/ios/build/Build/Products/Release-iphoneos/Sangeet.app
 #   INSTALL=1 scripts/device-build.sh ios        also installs on the iPhone (IOS_DEVICE=<udid>)
 #   INSTALL=1 scripts/device-build.sh tv         also installs on the TV (TV_SERIAL=<adb serial>)
+#   SANGEET_FREE_TEAM=0 scripts/device-build.sh ios   paid Apple team: with CarPlay and Siri (default 1 leaves both out)
 #   ABIS=arm64-v8a scripts/device-build.sh tv    one ABI (faster; default both, the Streamer may run 32-bit userspace)
 #
 # Why it is fast: each platform has its own long-lived git worktree (default ~/Library/Caches/sangeet-builds/<platform>),
@@ -37,7 +38,7 @@ stamp() { cat package-lock.json | shasum | cut -c1-16; }
 native() {
   { cat package-lock.json app.config.ts; node -p "require('./package.json').version"; find plugins patches -type f 2>/dev/null | sort | xargs cat 2>/dev/null;
     find modules -type f \( -path "*/ios/*" -o -path "*/android/*" -o -name "expo-module.config.json" -o -name "plugin*" -o -name "app.plugin.js" \) \
-      -not -path "*/build/*" -not -path "*/.gradle/*" | sort | xargs cat 2>/dev/null; echo "$PLATFORM ${SANGEET_FREE_TEAM:-} ${APPLE_TEAM:-} $SANGEET_BUNDLE_ID"; } | shasum | cut -c1-16
+      -not -path "*/build/*" -not -path "*/.gradle/*" | sort | xargs cat 2>/dev/null; echo "$PLATFORM ${SANGEET_FREE_TEAM:-} ${SANGEET_CARPLAY:-} ${SANGEET_SIRI:-} ${APPLE_TEAM:-} $SANGEET_BUNDLE_ID"; } | shasum | cut -c1-16
 }
 
 if [ "$(cat .stamp-npm 2>/dev/null)" != "$(stamp)" ] || [ ! -d node_modules ]; then

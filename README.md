@@ -60,7 +60,7 @@ no analytics and no tracking.
 
 | App | Status | Notes |
 | --- | --- | --- |
-| **CarPlay** | Included, set up yourself | Home, Library, Recents and Downloads in the car; search through Siri. Shipping it needs the CarPlay audio entitlement from Apple for your bundle ID, enabled on your App ID, and a build with `SANGEET_CARPLAY=1`. Simulator builds include it, so it runs in the iOS Simulator's CarPlay window (I/O > External Displays > CarPlay) before Apple approves. |
+| **CarPlay** | Included, set up yourself | Home, Library, Recents and Downloads in the car; keyboard search (iOS 27 or later, when the car allows the keyboard) and search through Siri. Shipping it needs the CarPlay audio entitlement from Apple for your bundle ID, enabled on your App ID; release builds include it unless `SANGEET_CARPLAY=0`. Simulator builds include it too, but Xcode 27's Device Hub opens CarPlay (Device > CarPlay Simulator) only for an iPhone connected by USB, not for a simulator. |
 | **Android Auto** | Included | Home, Library, Recents, Downloads and recent searches in the car, with search by voice (keyboard when parked) and "Hey Google, play &hellip; on Sangeet". Build switch `SANGEET_ANDROID_AUTO` (default on). Covered by unit tests; not yet tested on a head unit. |
 
 ### TV
@@ -163,7 +163,7 @@ Siri, TV key handling, the audio output picker, shared links and the Android upd
 
 ## Getting started
 
-Requires Node and npm. The iPhone app needs Xcode and CocoaPods; the Android apps need JDK 17 and the Android SDK
+Requires Node and npm. The iPhone app needs Xcode 27 or later and CocoaPods; the Android apps need JDK 17 and the Android SDK
 (Android Studio is optional). Set `LANG=en_US.UTF-8` for `expo prebuild` and CocoaPods.
 
 ```sh

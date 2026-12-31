@@ -1,12 +1,15 @@
+import { matchSongs } from '../carplay/search';
 import { downloadedTracks } from '../downloads/manager';
 import { isOffline } from '../downloads/net';
 import { libraryState, localPlaylistTracks } from '../library/store';
 import { addToQueue, fillRadio, playNext, playTracks } from '../player';
+import { getHistory } from '../player/history';
 import { playerState } from '../player/store';
 import { log, logWarn } from '../util/log';
 import { getAlbum, getArtist, getMoodPage, getMoods, getPlaylist, search } from '../youtube/api';
 import type { MusicItem, Track } from '../youtube/models';
 import { bestPlaylist, mapIntent, resultFor, similarity, type PlaylistRef, type QueueMode, type SiriAction, type SiriContext, type SiriIntentInput, type SiriResultCode } from './mapIntent';
+import { createSiriRequests } from './requests';
 
 /** Searches are remembered so CarPlay can offer "Recent searches". Set by the search screen. */
 export function siriContext(): SiriContext {
@@ -101,6 +104,26 @@ export async function handleSiriIntent(input: SiriIntentInput): Promise<SiriResu
   } catch (e) {
     logWarn('siri', 'handler failed', e instanceof Error ? e.message : e);
     return 'failure';
+  }
+}
+
+const requests = createSiriRequests({
+  search: async (q) => (await search(q, 'song')).items.filter((x): x is Track => x.kind === 'track'),
+  offlineSongs: (q) => matchSongs(q, downloadedTracks()),
+  isOffline,
+  favourites: () => (libraryState().liked.length ? libraryState().liked : getHistory().length ? getHistory() : downloadedTracks()),
+  play: async (t, mode) => void (await begin([t], mode, false)),
+});
+
+/** Answers Siri's iOS 27 search and play requests; null tells Siri it failed. */
+export async function answerSiriRequest(kind: string, payload: string): Promise<string | null> {
+  try {
+    const json = await requests(kind, payload);
+    log('siri', `request ${kind} ok`);
+    return json;
+  } catch (e) {
+    logWarn('siri', `request ${kind} failed`, e instanceof Error ? e.message : e);
+    return null;
   }
 }
 

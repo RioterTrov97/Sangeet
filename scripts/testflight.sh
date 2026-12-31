@@ -12,7 +12,7 @@
 #     certs         runs the `certs` lane from this checkout (needs MATCH_GIT_URL, MATCH_PASSWORD, the API key); see docs/INSTALL.md
 #   Review submission is manual: bundle exec fastlane ios submit_review (see docs/INSTALL.md).
 #   A ref that is not an ancestor of main is refused unless ALLOW_ANY_REF=1.
-#   SANGEET_CARPLAY=1 includes the CarPlay entitlement (needs Apple approval first).
+#   Builds include the CarPlay entitlement (the App ID and profile must have it, see docs/INSTALL.md); SANGEET_CARPLAY=0 leaves it out.
 # Settings: git-ignored .env.local (SANGEET_BUNDLE_ID, APPLE_TEAM) and .env.testflight (see .env.testflight.example). Same warm-worktree approach as device-build.sh,
 # in its own worktree (~/Library/Caches/sangeet-builds/testflight). Builds committed code only; the gates run in that worktree.
 set -euo pipefail
@@ -96,8 +96,8 @@ cd "$W"
 git checkout -q -f --detach "$(git -C "$REPO" rev-parse "$REF")"
 echo "building testflight at $(git log --oneline -1)"
 
-# Release signing: no free-team mode, CarPlay off unless asked.
-export SANGEET_FREE_TEAM=0 SANGEET_APPLE_TEAM="$APPLE_TEAM" SANGEET_CARPLAY="${SANGEET_CARPLAY:-0}"
+# Release signing: no free-team mode, CarPlay on unless switched off.
+export SANGEET_FREE_TEAM=0 SANGEET_APPLE_TEAM="$APPLE_TEAM" SANGEET_CARPLAY="${SANGEET_CARPLAY:-1}"
 
 stamp() { cat package-lock.json | shasum | cut -c1-16; }
 native() {

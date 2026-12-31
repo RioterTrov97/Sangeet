@@ -41,6 +41,9 @@ public final class SiriIntentBridge {
       let pending = self.queue
       self.queue = []
       for item in pending { self.sink?(item.id, item.payload) }
+      let asked = self.requests
+      self.requests = []
+      for item in asked { self.requestSink?(item.id, item.kind, item.payload) }
     }
   }
 
@@ -56,6 +59,31 @@ public final class SiriIntentBridge {
       }
       completion(INPlayMediaIntentResponse(code: mapped, userActivity: nil))
     }
+  }
+
+  // MARK: - App Intents (iOS 27 audio search, see plugin/SangeetAudioIntents.swift)
+
+  private var requests: [(id: String, kind: String, payload: String)] = []
+  private var answers: [String: CheckedContinuation<String?, Never>] = [:]
+  var requestSink: ((String, String, String) -> Void)?
+
+  /// Asks JS (`search` or `play`) and waits for its JSON answer; nil on failure or after `timeout` seconds.
+  public func request(_ kind: String, payload: String, timeout: TimeInterval) async -> String? {
+    await withCheckedContinuation { continuation in
+      DispatchQueue.main.async {
+        let id = UUID().uuidString
+        self.answers[id] = continuation
+        if self.ready, let sink = self.requestSink { sink(id, kind, payload) } else { self.requests.append((id, kind, payload)) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+          self.requests.removeAll { $0.id == id }
+          self.answer(id, nil)
+        }
+      }
+    }
+  }
+
+  func answer(_ id: String, _ json: String?) {
+    DispatchQueue.main.async { self.answers.removeValue(forKey: id)?.resume(returning: json) }
   }
 
   static func serialize(_ intent: INPlayMediaIntent) -> String {
@@ -105,13 +133,21 @@ public final class SiriIntentBridge {
 }
 
 public class SiriMediaModule: Module {
+  /// Set by plugin/index.js: false in free-team builds, where the Intents APIs below abort the app.
+  private static let entitled = Bundle.main.object(forInfoDictionaryKey: "SangeetSiriEntitled") as? Bool == true
+
   public func definition() -> ModuleDefinition {
     Name("SiriMedia")
-    Events("onIntent")
+    Events("onIntent", "onRequest")
+
+    Constant("entitled") { Self.entitled }
 
     OnCreate {
       SiriIntentBridge.shared.sink = { [weak self] id, payload in
         self?.sendEvent("onIntent", ["id": id, "payload": payload])
+      }
+      SiriIntentBridge.shared.requestSink = { [weak self] id, kind, payload in
+        self?.sendEvent("onRequest", ["id": id, "kind": kind, "payload": payload])
       }
     }
 
@@ -119,11 +155,31 @@ public class SiriMediaModule: Module {
 
     Function("complete") { (id: String, code: String) in SiriIntentBridge.shared.finish(id, code: code) }
 
+    Function("answer") { (id: String, json: String?) in SiriIntentBridge.shared.answer(id, json) }
+
+    Function("donatePlay") { (id: String, title: String, artist: String) in
+      guard Self.entitled else { return }
+      let item = INMediaItem(identifier: id, title: title, type: .song, artwork: nil, artist: artist)
+      let intent = INPlayMediaIntent(
+        mediaItems: [item], mediaContainer: nil, playShuffled: nil, playbackRepeatMode: .unknown, resumePlayback: nil,
+        playbackQueueLocation: .unknown, playbackSpeed: nil, mediaSearch: nil)
+      INInteraction(intent: intent, response: nil).donate { error in
+        if let error { NSLog("[SiriMedia] donation failed: %@", error.localizedDescription) }
+      }
+    }
+
+    Function("setLibrarySize") { (count: Int) in
+      guard Self.entitled else { return }
+      let context = INMediaUserContext()
+      context.numberOfLibraryItems = count
+      context.becomeCurrent()
+    }
+
     Function("inject") { (payload: String) in SiriIntentBridge.shared.enqueue(payload: payload, completion: nil) }
 
     Function("setVocabulary") { (playlists: [String], artists: [String]) in
       // Without the com.apple.developer.siri entitlement (free-team builds) INVocabulary throws and aborts the app.
-      guard Bundle.main.object(forInfoDictionaryKey: "SangeetSiriEntitled") as? Bool == true else { return }
+      guard Self.entitled else { return }
       let vocab = INVocabulary.shared()
       vocab.setVocabularyStrings(NSOrderedSet(array: playlists), of: .mediaPlaylistTitle)
       vocab.setVocabularyStrings(NSOrderedSet(array: artists), of: .mediaMusicArtistName)

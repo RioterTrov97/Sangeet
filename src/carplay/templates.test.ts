@@ -2,14 +2,17 @@ import type { Album, AlbumPage, ArtistPage, Playlist, Shelf, Track } from '../yo
 import {
   MAX_ROWS,
   MAX_TILES,
+  SIRI_TIP,
   buildAlbum,
   buildArtist,
   buildDownloads,
   buildHome,
   buildLibrary,
+  buildNoKeyboard,
   buildOffline,
   buildRecents,
   buildRoot,
+  buildSearchResults,
   parseOpenId,
   parseRowId,
   quickPicks,
@@ -51,16 +54,55 @@ describe('buildRoot', () => {
   });
 });
 
-const content = (tpl: ReturnType<typeof buildHome>) => rows(tpl).filter((r) => r.id !== 'siri:hint');
+const content = (tpl: ReturnType<typeof buildHome>) => rows(tpl);
+
+describe('search rows', () => {
+  const base = { shelves, recents: [], recentAlbums: [], tiles: true };
+  const top = (d: Partial<Parameters<typeof buildHome>[0]>) => buildHome({ ...base, ...d }).sections![0] as any;
+
+  it('Home starts with Search and Shuffle Liked side by side under the Siri tip', () => {
+    const s = top({ search: true, siri: true, likedCount: 12, resume: { track: t('r'), paused: true } });
+    expect(s.header).toBe(SIRI_TIP);
+    expect(s.items).toHaveLength(1);
+    expect(s.items[0]).toMatchObject({ type: 'imageRow', style: 'condensed' });
+    expect(s.items[0].elements).toMatchObject([
+      { id: 'find', title: 'Search', subtitle: 'Type a song or artist' },
+      { id: 'shufflectx:liked', title: 'Shuffle Liked', subtitle: '12 songs' },
+    ]);
+    expect(parseRowId('find')).toEqual({ kind: 'find' });
+  });
+  it('shows each action only when it works, and no tip without Siri', () => {
+    expect(top({ search: true, siri: true }).items[0].elements.map((e: any) => e.id)).toEqual(['find']);
+    const liked = top({ likedCount: 1 });
+    expect(liked.header).toBeUndefined();
+    expect(liked.items[0].elements).toMatchObject([{ id: 'shufflectx:liked', subtitle: '1 song' }]);
+    expect(top({ siri: true }).items[0].id).toBe('quick');
+  });
+  it('uses ordinary rows before iOS 26, where tiles have no text', () => {
+    const s = top({ siri: true, likedCount: 3, tiles: false });
+    expect(s.header).toBe(SIRI_TIP);
+    expect(s.items).toEqual([{ id: 'shufflectx:liked', title: 'Shuffle Liked', subtitle: '3 songs', image: 'shuffle', accessory: 'none' }]);
+  });
+  it('results map back to their song, also when the query has a colon', () => {
+    const r = rows(buildSearchResults('re: stacks', [t('v1')]))[0];
+    expect(parseRowId(r.id)).toEqual({ kind: 'track', ctx: 'search:re: stacks', videoId: 'v1' });
+    expect(parseRowId(rows(buildSearchResults('x', []))[0].id)).toEqual({ kind: 'info' });
+  });
+  it('without the keyboard it offers recent searches', () => {
+    expect(rows(buildNoKeyboard(['adele'], true)).map((r) => r.id)).toEqual(['info', 'search:adele']);
+    expect(rows(buildNoKeyboard([], true))[0].subtitle).toBeUndefined();
+    expect(rows(buildNoKeyboard([], true, true))[0].subtitle).toBe(SIRI_TIP);
+  });
+});
 
 describe('buildHome', () => {
-  it('starts with the Ask Siri hint row, and adds Recent searches (max 8) that map back to a query', () => {
-    const tpl = buildHome({ shelves, recents: [], recentAlbums: [], recentSearches: Array.from({ length: 12 }, (_, i) => `q${i}`) });
-    expect(rows(tpl)[0]).toMatchObject({ id: 'siri:hint', title: expect.stringContaining('Ask Siri') });
+  it('lists Recent searches (max 8) that map back to a query, unless the Search screen has them', () => {
+    const data = { shelves, recents: [], recentAlbums: [], recentSearches: Array.from({ length: 12 }, (_, i) => `q${i}`) };
+    const tpl = buildHome(data);
+    expect(buildHome({ ...data, search: true }).sections!.some((x) => x.header === 'Recent searches')).toBe(false);
     const sec = (tpl.sections as any[]).find((x) => x.header === 'Recent searches');
     expect(sec.items).toHaveLength(8);
     expect(parseRowId(sec.items[0].id)).toEqual({ kind: 'recentSearch', query: 'q0' });
-    expect(parseRowId('siri:hint')).toEqual({ kind: 'siri' });
   });
 
   it('orders Continue, Quick picks, shelves, Recently played and respects the 8-tile cap', () => {

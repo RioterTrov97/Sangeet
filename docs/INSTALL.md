@@ -18,7 +18,7 @@ The iPhone must be plugged in, unlocked, trusted and in Developer Mode. If signi
 ## 2. Paid Apple Developer account
 
 1. In Xcode > Signing select the paid team.
-2. Request the CarPlay Audio entitlement at developer.apple.com/contact/carplay for your `SANGEET_BUNDLE_ID` (approval takes days to weeks), then enable "CarPlay Audio" for the App ID.
+2. Request the CarPlay Audio entitlement at developer.apple.com/contact/carplay for your `SANGEET_BUNDLE_ID` (approval takes days to weeks), then enable it for the App ID: Certificates, Identifiers & Profiles > Identifiers > your app > Additional Capabilities > **CarPlay Audio App (CarPlay framework)**, Save. Not the MediaPlayer framework variant: that one grants `playable-content`, which this app does not use.
 3. Enable the "Siri" capability for the App ID (no application needed).
 4. Regenerate the provisioning profiles and build with CarPlay and Siri on (omit `SANGEET_FREE_TEAM`): `npx expo prebuild --platform ios --clean && npx expo run:ios --device --configuration Release`.
 
@@ -32,7 +32,9 @@ One-time setup:
 5. Signing uses fastlane `match`, which stores encrypted certificates in a git repo (`MATCH_GIT_URL`) protected by `MATCH_PASSWORD` (a long random passphrase). Use a **private** git repo (for example a private GitHub repo). For a fully offline setup, a local bare repo works: `git init --bare ~/sangeet-certs.git` and `MATCH_GIT_URL=file://$HOME/sangeet-certs.git`. Never make the certs repo public.
 6. Run `scripts/testflight.sh certs` once. It creates your App Store distribution certificate and profile with the API key and stores them in the certs repo. If Apple refuses certificate creation with the API key, run `set -a; . ./.env.local; . ./.env.testflight; set +a; bundle exec fastlane match appstore` in a terminal and sign in with your Apple ID. Never run `match nuke`. For extension targets, add their ids to `SANGEET_EXTRA_BUNDLE_IDS` and map each profile with match's `sigh_<id>_appstore_profile-name` ENV.
 
-`scripts/testflight.sh [beta|build|adhoc|metadata|screenshots|release-prep|certs] [ref]` (no subcommand is `beta`). The ref defaults to `main` and must be committed; a ref that is not an ancestor of `main` is refused unless `ALLOW_ANY_REF=1`. CarPlay stays off until Apple approves the entitlement; then use `SANGEET_CARPLAY=1`.
+`scripts/testflight.sh [beta|build|adhoc|metadata|screenshots|release-prep|certs] [ref]` (no subcommand is `beta`). The ref defaults to `main` and must be committed; a ref that is not an ancestor of `main` is refused unless `ALLOW_ANY_REF=1`. CarPlay is on, so signing fails until the App ID and the profile have it; `SANGEET_CARPLAY=0` builds without it.
+
+After changing a capability on the App ID (such as CarPlay), its old profiles become invalid: run `scripts/testflight.sh certs` once. It replaces the App Store profile in the certs repo and keeps the certificate. The Ad Hoc profile is replaced by the next `adhoc` build, on the Mac or in the Release workflow.
 
 - `beta`: runs the gates (`tsc`, `eslint`, `jest`; `SKIP_GATES=1` skips them with a warning), builds with build number = latest on TestFlight + 1, uploads, waits for Apple to process the build (up to an hour), attaches **What to Test** (the commit subjects since the previous `testflight/*` tag, last 20 for the first upload) and tags the commit `testflight/<version>-<build>` locally. The tester description comes from `fastlane/metadata/en-AU/beta_description.txt`; `BETA_FEEDBACK_EMAIL` is optional. Internal testers only.
 - `build` (or `DRY_RUN=1`): builds the IPA only, to check signing.
@@ -105,7 +107,7 @@ Secrets (the `release` environment, or Settings > Secrets and variables > Action
 | `BETA_FEEDBACK_EMAIL` (optional) | |
 | `CI_LOG_PASSPHRASE` (recommended) | a long random passphrase you keep in your password manager |
 
-The TV keystore must be the same one local builds use, or installed TVs refuse the update. Keep the local `android-keystore/` and `.env.android` as the master copy. The runner's Xcode is `latest-stable`, or the Release workflow's `xcode` input when run by hand.
+The TV keystore must be the same one local builds use, or installed TVs refuse the update. Keep the local `android-keystore/` and `.env.android` as the master copy. The iOS job runs on GitHub's `xcode-27` runner (the Siri code needs the iOS 27 SDK, so Xcode 26 cannot build it). Its Xcode is `latest-stable`, or the Release workflow's `xcode` input when run by hand.
 
 Local release commands (`scripts/testflight.sh adhoc|beta`) still work and use commit subjects as release notes.
 

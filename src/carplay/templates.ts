@@ -87,6 +87,8 @@ function condensedTile(t: Track, ctx: string): CarPlayCondensedElement {
 
 const empty = (id: string, title: string, subtitle?: string): CarPlayListItem => ({ id, title, subtitle, accessory: 'none', image: 'info.circle' });
 
+const searchRow = (q: string): CarPlayListItem => ({ id: `search:${q}`, title: q, subtitle: 'Plays the top song, then radio', accessory: 'none', image: 'clock' });
+
 // ---- Home ----
 
 export type ResumeInfo = { track: Track; paused: boolean };
@@ -101,7 +103,31 @@ export type HomeData = {
   offline?: boolean;
   /** Last phone searches (newest first); tapping one plays its top song plus radio. */
   recentSearches?: string[];
+  /** The car can show the search keyboard (iOS 27+). */
+  search?: boolean;
+  /** Siri works in this build (paid team), so the tip is true. */
+  siri?: boolean;
+  /** Liked songs behind Shuffle Liked. */
+  likedCount?: number;
+  /** iOS 26+: tiles have text. Earlier versions draw only their images, so the top is ordinary rows there. */
+  tiles?: boolean;
 };
+
+export const SIRI_TIP = 'Say \u201CHey Siri, play \u2026 on Sangeet\u201D';
+
+/** Search and Shuffle Liked side by side, under the Siri tip (plain text: an app cannot open Siri in CarPlay). */
+function topSection(d: HomeData): CarPlayListSection | undefined {
+  const liked = d.likedCount ?? 0;
+  const actions = [
+    ...(d.search ? [{ id: 'find', title: 'Search', subtitle: 'Type a song or artist', image: 'magnifyingglass' }] : []),
+    ...(liked ? [{ id: 'shufflectx:liked', title: 'Shuffle Liked', subtitle: liked === 1 ? '1 song' : `${liked} songs`, image: 'shuffle' }] : []),
+  ];
+  if (!actions.length) return; // CarPlay shows no header without rows
+  return {
+    header: d.siri ? SIRI_TIP : undefined,
+    items: d.tiles ? [{ type: 'imageRow', id: 'top', style: 'condensed', elements: actions }] : actions.map((a) => ({ ...a, accessory: 'none' as const })),
+  };
+}
 
 export const MAX_RECENT_SEARCHES = 8;
 
@@ -133,11 +159,12 @@ export function buildHome(d: HomeData): CarPlayListTemplate {
     });
   }
 
-  const searches = (d.recentSearches ?? []).filter((q) => q.trim()).slice(0, MAX_RECENT_SEARCHES);
+  // The Search screen lists them itself.
+  const searches = (d.search ? [] : d.recentSearches ?? []).filter((q) => q.trim()).slice(0, MAX_RECENT_SEARCHES);
   if (searches.length) {
     sections.push({
       header: 'Recent searches',
-      items: searches.map((q) => ({ id: `search:${q}`, title: q, subtitle: 'Plays the top song, then radio', accessory: 'none' as const, image: 'clock' })),
+      items: searches.map(searchRow),
     });
   }
 
@@ -185,8 +212,8 @@ export function buildHome(d: HomeData): CarPlayListTemplate {
     sections.unshift({ items: [empty('retry:home', "Offline — showing what's saved", 'Tap to retry')] });
   }
 
-  // Audio apps cannot show a keyboard in CarPlay; search in the car is Siri. This row is only a hint, tapping it shuffles Liked.
-  sections.unshift({ items: [{ id: 'siri:hint', title: 'Ask Siri: \u201CPlay \u2026 on Sangeet\u201D', subtitle: 'Tap to shuffle your Liked Songs', accessory: 'none', image: 'mic.fill' }] });
+  const top = topSection(d);
+  if (top) sections.unshift(top);
 
   return { type: 'list', id: 'home', title: 'Home', sections };
 }
@@ -308,6 +335,33 @@ export function buildArtist(p: ArtistPage): CarPlayListTemplate {
   };
 }
 
+// ---- Search ----
+
+/** Full list for the keyboard's Search key. */
+export const buildSearchResults = (query: string, tracks: Track[], offline = false): CarPlayListTemplate => ({
+  type: 'list',
+  id: `search:${query}`,
+  title: query,
+  sections: [
+    {
+      items: tracks.length
+        ? tracks.slice(0, MAX_ROWS).map((t) => trackItem(t, `search:${query}`))
+        : [empty('info', 'No songs found', offline ? "You're offline: only saved songs are searched" : 'Try other words')],
+    },
+  ],
+});
+
+/** Shown instead of the search keyboard when it cannot be used (`driving`: the car hides it for now). */
+export const buildNoKeyboard = (recent: string[], driving: boolean, siri = false): CarPlayListTemplate => ({
+  type: 'list',
+  id: 'no-keyboard',
+  title: 'Search',
+  sections: [
+    { items: [empty('info', driving ? 'Keyboard is off while driving' : 'Keyboard not available here', siri ? SIRI_TIP : undefined)] },
+    ...(recent.length ? [{ header: 'Recent searches', items: recent.slice(0, MAX_RECENT_SEARCHES).map(searchRow) }] : []),
+  ],
+});
+
 /** Fallback detail screen when a lazy fetch fails and nothing is cached. */
 export const buildOffline = (id: string, title: string): CarPlayListTemplate => ({
   type: 'list',
@@ -322,14 +376,16 @@ export type RowAction =
   | { kind: 'track'; ctx: string; videoId: string }
   | { kind: 'playctx'; ctx: string; shuffle: boolean }
   | { kind: 'resume' }
-  | { kind: 'siri' }
+  | { kind: 'find' }
+  | { kind: 'info' }
   | { kind: 'recentSearch'; query: string }
   | { kind: 'retry'; target: string }
   | { kind: 'unknown' };
 
 export function parseRowId(id: string): RowAction {
   if (id === 'resume') return { kind: 'resume' };
-  if (id === 'siri:hint') return { kind: 'siri' };
+  if (id === 'find') return { kind: 'find' };
+  if (id === 'info') return { kind: 'info' };
   if (id.startsWith('search:')) return { kind: 'recentSearch', query: id.slice(7) };
   if (id.startsWith('retry:')) return { kind: 'retry', target: id.slice(6) };
   if (id.startsWith('playctx:')) return { kind: 'playctx', ctx: id.slice(8), shuffle: false };

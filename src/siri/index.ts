@@ -2,7 +2,8 @@ import { Platform } from 'react-native';
 
 import SiriMedia from '../../modules/siri-media';
 import { log, logWarn } from '../util/log';
-import { handleSiriIntent } from './handler';
+import { startDonations } from './donate';
+import { answerSiriRequest, handleSiriIntent } from './handler';
 import type { SiriIntentInput } from './mapIntent';
 import { startVocabularySync } from './vocabulary';
 
@@ -26,8 +27,12 @@ export function startSiri(): void {
       }
       void handleSiriIntent(input).then((code) => SiriMedia.complete(e.id, code));
     });
+    SiriMedia.addListener('onRequest', (e) => {
+      void answerSiriRequest(e.kind, e.payload).then((json) => SiriMedia.answer(e.id, json));
+    });
     SiriMedia.ready();
     startVocabularySync();
+    startDonations();
     log('siri', 'listener registered');
   } catch (e) {
     logWarn('siri', 'native module unavailable', e instanceof Error ? e.message : e);

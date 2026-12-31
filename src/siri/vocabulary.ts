@@ -2,6 +2,7 @@ import { downloadedTracks } from '../downloads/manager';
 import { libraryState, useLibraryStore } from '../library/store';
 import { logWarn } from '../util/log';
 import SiriMedia from '../../modules/siri-media';
+import { syncLibrarySize } from './donate';
 
 const MAX = 100; // INVocabulary limit per type
 
@@ -16,6 +17,11 @@ function names(): { playlists: string[]; artists: string[] } {
 
 let last = '';
 export function syncVocabulary(): void {
+  try {
+    syncLibrarySize();
+  } catch (e) {
+    logWarn('siri', 'library size failed', e instanceof Error ? e.message : e);
+  }
   const v = names();
   const key = JSON.stringify(v);
   if (key === last) return;

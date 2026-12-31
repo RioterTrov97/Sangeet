@@ -53,7 +53,7 @@ on:
         type: boolean
         default: false
       xcode:
-        description: 'Xcode version on the runner (setup-xcode syntax)'
+        description: 'Xcode version on the runner, 27 or later (setup-xcode syntax)'
         type: string
         default: latest-stable
 
@@ -179,7 +179,7 @@ jobs:
   ios:
     needs: [prepare, gates]
     if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.go == 'true' && (needs.gates.result == 'success' || needs.gates.result == 'skipped') && needs.prepare.outputs.ios != 'skip' }}
-    runs-on: macos-26
+    runs-on: xcode-27 # macOS 27, Xcode 27: the CarPlay search and Siri code needs the iOS 27 SDK (macos-26 stops at Xcode 26)
     environment: release
     timeout-minutes: 120
     env:
@@ -187,7 +187,7 @@ jobs:
       SKIP_GATES: '1' # the gates job already ran them
       USE_CCACHE: '1' # the Podfile reads it (ahead of apple.ccacheEnabled): compile through ccache, see "Compiler cache"
       SANGEET_FREE_TEAM: '0'
-      SANGEET_CARPLAY: '0' # 1 once Apple approves the CarPlay entitlement
+      SANGEET_CARPLAY: '1' # needs CarPlay on the App ID and in the match profiles (docs/INSTALL.md); 0 builds without it
       SANGEET_APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
       APPLE_TEAM: ${{ secrets.APPLE_TEAM }}
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
@@ -219,6 +219,19 @@ jobs:
         with:
           xcode-version: ${{ needs.prepare.outputs.xcode }}
 
+      # Fails early and clearly instead of deep in the Swift build. The exact version also names the compiler cache.
+      - id: xcode
+        name: Check for the iOS 27 SDK
+        run: |
+          version=$(xcodebuild -version | awk '/^Xcode/{print $2}')
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          echo "Xcode $version, iOS SDK $sdk"
+          if [ "${sdk%%.*}" -lt 27 ]; then
+            echo "::error::Xcode $version has the iOS $sdk SDK. CarPlay search and Siri search need iOS 27: use Xcode 27 or later (the xcode input, or runs-on)."
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v7
         with:
           node-version: 26
@@ -240,8 +253,8 @@ jobs:
           restore-keys: pods-${{ runner.os }}-
 
       # Compiler cache for the native build (React Native and the pods are most of it). Object files only, from code in
-      # this public repo and public packages; signing happens after compiling and never goes through it. Keyed by Xcode
-      # version: another compiler cannot use the old objects. A new copy is saved on every run, the closest one restored.
+      # this public repo and public packages; signing happens after compiling and never goes through it. Keyed by the exact
+      # Xcode version: another compiler cannot use the old objects. A new copy is saved on every run, the closest one restored.
       - name: Compiler cache
         run: |
           command -v ccache > /dev/null || HOMEBREW_NO_AUTO_UPDATE=1 brew install --quiet ccache
@@ -250,8 +263,8 @@ jobs:
       - uses: actions/cache@v6
         with:
           path: ~/.ccache-sangeet
-          key: ccache-${{ runner.os }}-xcode${{ needs.prepare.outputs.xcode }}-${{ github.sha }}
-          restore-keys: ccache-${{ runner.os }}-xcode${{ needs.prepare.outputs.xcode }}-
+          key: ccache-${{ runner.os }}-xcode-${{ steps.xcode.outputs.version }}-${{ github.sha }}
+          restore-keys: ccache-${{ runner.os }}-xcode-${{ steps.xcode.outputs.version }}-
 
       - name: Mask derived identifiers
         run: |
