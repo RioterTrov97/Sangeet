@@ -8,6 +8,8 @@
 # A merged release PR uses the defaults: iOS adhoc, Android on, gates on, latest stable Xcode.
 # dry_run (manual only) builds and signs everything but sends nothing: iOS runs the build_only lane (App Store signing,
 # no upload), the APK is built but not uploaded anywhere, and no GitHub Release is made. Use it to test the pipeline.
+# refresh_testers (manual only) rebuilds the iPhone app of the version already released, from its tag, so testers who
+# joined since can install it: the adhoc lane registers their iPhones first. No gates, Android or GitHub Release.
 #
 # The ios and android jobs run in the "release" environment (Settings > Environments). Add yourself as a required
 # reviewer there to approve each deploy after the merge; restrict it to the main branch.
@@ -46,6 +48,10 @@ on:
         default: true
       dry_run:
         description: 'Dry run: build and sign, but send nothing to testers and make no GitHub Release'
+        type: boolean
+        default: false
+      refresh_testers:
+        description: 'New iPhone testers: register them and resend the released version to Firebase (ignores the iOS, Android and gates choices)'
         type: boolean
         default: false
       skip_gates:
@@ -93,6 +99,7 @@ jobs:
       android: ${{ steps.v.outputs.android }}
       xcode: ${{ steps.v.outputs.xcode }}
       dry_run: ${{ steps.v.outputs.dry_run }}
+      refresh: ${{ steps.v.outputs.refresh }}
     env:
       SHA: ${{ github.sha }}
       GH_TOKEN: ${{ github.token }}
@@ -100,6 +107,7 @@ jobs:
       IN_ANDROID: ${{ github.event_name == 'push' || inputs.android }}
       IN_XCODE: ${{ inputs.xcode || 'latest-stable' }}
       DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+      REFRESH: ${{ github.event_name == 'workflow_dispatch' && inputs.refresh_testers }}
     steps:
       - id: pr
         name: Release PR merge?
@@ -124,24 +132,33 @@ jobs:
         name: Version, tag and changesets
         run: |
           v=$(node -p "require('./package.json').version")
+          if [ "$REFRESH" = true ]; then
+            [ "$DRY_RUN" != true ] || { echo "::error::Choose refresh_testers or dry_run, not both."; exit 1; }
+            git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null \
+              || { echo "::error::v$v is not released yet. Run Release without refresh_testers; it registers new testers too."; exit 1; }
+            # The released commit, not main: testers must not get changes that are not released.
+            SHA=$(gh api "repos/$GITHUB_REPOSITORY/commits/v$v" --jq .sha)
+            IN_IOS=adhoc; IN_ANDROID=false
+          fi
           [ "$DRY_RUN" = true ] && [ "$IN_IOS" != skip ] && IN_IOS=build_only
-          { echo "version=$v"; echo "sha=$SHA"; echo "ios=$IN_IOS"; echo "android=$IN_ANDROID"; echo "xcode=$IN_XCODE"; echo "dry_run=$DRY_RUN"; } >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
+          { echo "version=$v"; echo "sha=$SHA"; echo "ios=$IN_IOS"; echo "android=$IN_ANDROID"; echo "xcode=$IN_XCODE"; echo "dry_run=$DRY_RUN"; echo "refresh=$REFRESH"; } >> "$GITHUB_OUTPUT"
+          if [ "$REFRESH" != true ] && git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null; then
             if [ "$DRY_RUN" = true ]; then echo "::notice::v$v is already released; dry run only."
             else echo "::error::v$v is already released. Add changesets and merge the release PR."; exit 1; fi
           fi
           # Normal after a failed release: changes pushed since then ship in this build, and their notes come with the next version.
-          if find .changeset -maxdepth 1 -name '*.md' ! -name README.md | grep -q .; then
+          if [ "$REFRESH" != true ] && find .changeset -maxdepth 1 -name '*.md' ! -name README.md | grep -q .; then
             echo "::warning::Changesets are pending on main. Their code is in this build; their notes go into the next release."
           fi
           node scripts/release-notes.mjs "$v" > /dev/null || { echo "::error::CHANGELOG.md has no ## $v section"; exit 1; }
           [ -n "$SANGEET_BUNDLE_ID" ] || { echo "::error::Missing repository secret SANGEET_BUNDLE_ID"; exit 1; }
           what="Releasing"; [ "$DRY_RUN" = true ] && what="Dry run (nothing is sent)"
+          [ "$REFRESH" = true ] && what="Resending to testers, new iPhones included:"
           echo "$what **v$v** (${{ github.event_name == 'push' && 'release PR merged' || 'manual run' }}): iOS \`$IN_IOS\`, Android \`$IN_ANDROID\`" >> "$GITHUB_STEP_SUMMARY"
 
   gates:
     needs: prepare
-    if: ${{ needs.prepare.outputs.go == 'true' && !inputs.skip_gates }}
+    if: ${{ needs.prepare.outputs.go == 'true' && !inputs.skip_gates && needs.prepare.outputs.refresh != 'true' }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -431,7 +448,7 @@ jobs:
 
   publish:
     needs: [prepare, ios, android]
-    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.dry_run != 'true' && (needs.ios.result == 'success' || needs.ios.result == 'skipped') && (needs.android.result == 'success' || needs.android.result == 'skipped') && (needs.ios.result == 'success' || needs.android.result == 'success') }}
+    if: ${{ !cancelled() && needs.prepare.result == 'success' && needs.prepare.outputs.dry_run != 'true' && needs.prepare.outputs.refresh != 'true' && (needs.ios.result == 'success' || needs.ios.result == 'skipped') && (needs.android.result == 'success' || needs.android.result == 'skipped') && (needs.ios.result == 'success' || needs.android.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

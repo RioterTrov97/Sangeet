@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 
 import { logWarn, log } from '../util/log';
@@ -7,9 +8,10 @@ import { normalizeArtist, normalizeTitle } from '../lyrics/normalize';
 import { getVideoCounterpart, getVideoMeta, hasAuthCookieSet, searchWebVideos, searchYtmVideos, type VideoMeta } from '../youtube/api';
 import type { Track } from '../youtube/models';
 import { videoIdFor } from './logic';
-import { MATCHER_VERSION, mergeCandidates, rankVideoCandidates, suggestVideos, type MatchSong, type Scored, type Suggestion, type VideoCandidate, type VideoLabel, type VideoTier } from './match';
-import { noteVideoDuration } from './offsets';
+import { MATCHER_VERSION, mergeCandidates, rankVideoCandidates, suggestVideos, topResults, type MatchSong, type Scored, type Suggestion, type VideoCandidate, type VideoLabel, type VideoTier } from './match';
+import { knownVideoDuration, noteVideoDuration } from './offsets';
 import { allowLyric, useVideoSettings } from './settings';
+import { lengthsDiffer } from './tab';
 
 const KEY = 'video.counterparts.v4';
 const KEY_V3 = 'video.counterparts.v3'; // v3: songId -> video id (hits only), migrated once
@@ -19,7 +21,7 @@ const CHOSEN_KEY = 'video.chosen.v1';
 /** A candidate as kept for the picker (a slim copy of a ranked one). */
 export type SlimCand = { id: string; title: string; ch?: string; verified?: boolean; dur?: number; views?: number; tier: VideoTier; score: number; /** What it is, on a suggestion. */ label?: VideoLabel };
 /** `sugg`: what the Video tab offers when there is no automatic video (see `suggestVideos`); filled in when the tab first needs it. */
-type Entry = { id: string | null; tier?: VideoTier; score?: number; at: number; v: number; cands?: SlimCand[]; sugg?: SlimCand[] };
+type Entry = { id: string | null; tier?: VideoTier; score?: number; at: number; v: number; cands?: SlimCand[]; sugg?: SlimCand[]; /** `sugg` are only YouTube's top results: nothing matched. */ top?: boolean };
 
 /** A miss is asked again after this long (the album year is not known here, so no shorter "new release" window). */
 export const MISS_TTL_MS = 7 * 24 * 3600_000;
@@ -105,7 +107,7 @@ export type ChainDeps = {
 };
 const realDeps = (): ChainDeps => ({ counterpart: getVideoCounterpart, ytmVideos: searchYtmVideos, webVideos: searchWebVideos, meta: getVideoMeta, signedIn: hasAuthCookieSet });
 
-export type ChainResult = { best?: Scored; ranked: Scored[]; /** To offer when there is no `best`; never picked automatically. */ suggestions: Suggestion[]; /** Set when `/next` named the video: no candidates were ranked. */ direct?: string; partial: boolean; requests: number; layers: string[] };
+export type ChainResult = { best?: Scored; ranked: Scored[]; /** To offer when there is no `best`; never picked automatically. */ suggestions: Suggestion[]; /** `suggestions` are YouTube's top results: nothing matched. */ top?: boolean; /** Set when `/next` named the video: no candidates were ranked. */ direct?: string; partial: boolean; requests: number; layers: string[] };
 
 const asSong = (t: Track): MatchSong => ({ id: t.id, title: t.title, artists: t.artists, durationSec: t.durationSec, album: t.album?.name });
 
@@ -126,7 +128,7 @@ export function fromTrack(t: Track): VideoCandidate {
  * The fallback chain for one song. Layers run only while no tier A exists yet; candidates accumulate and are re-ranked after each layer:
  * `/next` counterpart (signed in), YouTube Music video search, web search (then "... official video"), and after each a `/next` check
  * (at most MAX_VERIFY per song) of a web-only pick, which rejects audio-only and fills the artist list. Tier B only counts when `lyric`.
- * A layer that throws makes the result partial.
+ * When no layer gave a video, titles that only sound alike are considered. A layer that throws makes the result partial.
  */
 export async function runChain(track: Track, opts: { lyric: boolean; skipDirect?: boolean }, deps: ChainDeps = realDeps()): Promise<ChainResult> {
   const song = asSong(track);
@@ -137,7 +139,8 @@ export async function runChain(track: Track, opts: { lyric: boolean; skipDirect?
   let requests = 0;
   let verifies = 0;
   const merged = () => mergeCandidates(pools).map((c) => (metas.has(c.id) ? { ...c, ...metas.get(c.id) } : c));
-  const rank = () => rankVideoCandidates(song, merged(), { allowLyric: opts.lyric });
+  let loose = false;
+  const rank = () => rankVideoCandidates(song, merged(), { allowLyric: opts.lyric, loose });
   const verify = async () => {
     for (;;) {
       const { best } = rank();
@@ -184,11 +187,21 @@ export async function runChain(track: Track, opts: { lyric: boolean; skipDirect?
   await layer('ytm', async () => (await deps.ytmVideos(query)).map(fromTrack));
   if (!haveA()) await layer('web', () => deps.webVideos(query));
   if (!haveA()) await layer('web+official', () => deps.webVideos(`${query} official video`));
+  // Only when nothing passed: titles in another script or spelling (see `RankOptions.loose`).
+  if (!rank().best) {
+    loose = true;
+    await verify();
+  }
   const { ranked, best } = rank();
-  return { ranked, best, suggestions: suggestVideos(song, merged()), partial, requests, layers };
+  const found = suggestVideos(song, merged());
+  // Plain YouTube's order first: its search is the better of the two for a song nothing matched.
+  const top = found.length ? [] : topResults(song, mergeCandidates([...pools.slice(1), ...pools.slice(0, 1)]));
+  return { ranked, best, suggestions: found.length ? found : top, ...(top.length ? { top: true } : {}), partial, requests, layers };
 }
 
 // ---------- lookup and cache ----------
+const offered = (r: ChainResult): Pick<Entry, 'sugg' | 'top'> => ({ sugg: r.suggestions.map(slim), top: r.top });
+
 function store(track: Track, r: ChainResult): string | null {
   const now = Date.now();
   const id = r.direct ?? r.best?.id ?? null;
@@ -198,7 +211,7 @@ function store(track: Track, r: ChainResult): string | null {
     return null;
   }
   partialAt.delete(track.id);
-  entries[track.id] = { id, tier: r.direct ? 'A' : r.best?.tier, score: r.best ? Math.round(r.best.score * 1000) / 1000 : undefined, at: now, v: MATCHER_VERSION, cands: r.direct ? undefined : r.ranked.slice(0, 5).map(slim), ...(!r.direct && (!id || overrides[track.id]) ? { sugg: r.suggestions.map(slim) } : {}) };
+  entries[track.id] = { id, tier: r.direct ? 'A' : r.best?.tier, score: r.best ? Math.round(r.best.score * 1000) / 1000 : undefined, at: now, v: MATCHER_VERSION, cands: r.direct ? undefined : r.ranked.slice(0, 5).map(slim), ...(!r.direct && (!id || overrides[track.id] || lengthsDiffer(track.durationSec, r.best?.durationSec)) ? offered(r) : {}) };
   persist();
   if (r.best) noteVideoDuration(r.best.id, r.best.durationSec);
   log('video', `chain ${track.id}: ${id ? `${r.direct ? 'next' : r.best?.tier} ${id}${r.best ? ` score ${r.best.score.toFixed(2)}` : ''}` : 'no video'} after ${r.requests} requests (${r.layers.join(',')})`);
@@ -314,7 +327,7 @@ async function refresh(track: Track, keepCurrent: boolean): Promise<void> {
   const prev = known[track.id] ?? null;
   if (keepCurrent && old?.id) {
     partialAt.delete(track.id);
-    entries[track.id] = { ...old, cands: r.ranked.slice(0, 5).map(slim), sugg: r.suggestions.map(slim) };
+    entries[track.id] = { ...old, cands: r.ranked.slice(0, 5).map(slim), ...offered(r) };
     persist();
     return void publish();
   }
@@ -336,9 +349,32 @@ export function forgetFailedLookup(songId: string): void {
   publish();
 }
 
-/** The videos to offer for a song, without those that would not play and with the user's own choice always among them. Undefined = not loaded yet. */
+/** The automatic video of a song, as far as it is known. */
+function autoVideo(songId: string): SlimCand | undefined {
+  const e = entries[songId];
+  if (!e?.id) return undefined;
+  const c = [...(e.cands ?? []), ...(e.sugg ?? [])].find((x) => x.id === e.id) ?? { id: e.id, title: 'Music video', tier: e.tier ?? 'A', score: e.score ?? 0 };
+  return { ...c, dur: c.dur ?? knownVideoDuration(e.id) };
+}
+
+/**
+ * The song's automatic video when its length is too far from the song's to play by itself: the phone offers it instead. A video the user
+ * chose is never held back, nor is one with an unknown length. The TV has no list to offer, so there it plays.
+ */
+export function heldVideo(track: Track, songSec = track.durationSec): { video: SlimCand; songSec: number; videoSec: number } | undefined {
+  if (Platform.isTV || overrides[track.id] || !canChooseVideo(track)) return undefined;
+  const video = autoVideo(track.id);
+  return video?.dur && songSec && lengthsDiffer(songSec, video.dur) ? { video, songSec, videoSec: video.dur } : undefined;
+}
+
+/** True when the videos on offer are only YouTube's top results, because nothing matched. */
+export const onlyTopResults = (songId: string): boolean => !!entries[songId]?.top;
+
+/** The videos to offer for a song, the automatic one first, without those that would not play and with the user's own choice always among them. Undefined = not loaded yet. */
 export function knownSuggestions(songId: string): SlimCand[] | undefined {
-  const list = entries[songId]?.sugg;
+  const auto = autoVideo(songId);
+  const others = entries[songId]?.sugg ?? (auto ? entries[songId]?.cands : undefined);
+  const list = auto ? [auto, ...(others ?? []).filter((c) => c.id !== auto.id)] : others;
   const bad = unplayable.get(songId);
   const mine = chosenVideo(songId);
   const out = [...(mine && !list?.some((c) => c.id === mine.id) ? [mine] : []), ...(list ?? [])].filter((c) => !bad?.has(c.id));

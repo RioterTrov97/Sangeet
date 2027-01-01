@@ -9,7 +9,7 @@ jest.mock('../util/storage', () => {
   };
 });
 jest.mock('../util/log', () => ({ log: () => {}, logWarn: () => {} }));
-jest.mock('./offsets', () => ({ noteVideoDuration: jest.fn() }));
+jest.mock('./offsets', () => ({ noteVideoDuration: jest.fn(), knownVideoDuration: (id: string) => (id === 'seenLong' ? 400 : undefined) }));
 jest.mock('../youtube/api', () => ({
   getVideoCounterpart: jest.fn(),
   getVideoMeta: jest.fn(),
@@ -20,7 +20,7 @@ jest.mock('../youtube/api', () => ({
 
 import * as api from '../youtube/api';
 import type { Track } from '../youtube/models';
-import { _reloadForTests, canChooseVideo, chooseVideo, chosenVideo, dropUnplayableChoice, forgetFailedLookup, getVideoCandidates, knownSuggestions, knownVideoId, loadSuggestions, loadEntries, markVideoUnplayable, MAX_VERIFY, MISS_TTL_MS, PARTIAL_RETRY_MS, recheckVideo, resolveVideoId, runChain, useCounterparts, videoLookupDue, videoLookupFailed, type ChainDeps } from './counterpart';
+import { _reloadForTests, canChooseVideo, chooseVideo, chosenVideo, dropUnplayableChoice, forgetFailedLookup, getVideoCandidates, hasOverride, heldVideo, knownSuggestions, knownVideoId, loadSuggestions, loadEntries, markVideoUnplayable, MAX_VERIFY, MISS_TTL_MS, onlyTopResults, PARTIAL_RETRY_MS, recheckVideo, resolveVideoId, runChain, useCounterparts, videoLookupDue, videoLookupFailed, type ChainDeps } from './counterpart';
 import { MATCHER_VERSION, type VideoCandidate } from './match';
 import { allowLyric, setAllowLyric } from './settings';
 
@@ -288,5 +288,59 @@ describe('suggestions', () => {
     await resolveVideoId(song);
     expect(videoLookupFailed('song1')).toBe(false);
     expect(knownSuggestions('song1')).toHaveLength(2);
+  });
+});
+
+describe('a video of another length', () => {
+  const LONG = ytmTrack('long1', 'Nova - Blue Moon (Official Video)', 'Nova', 9_000_000, 285);
+  const find = (v: Track) => {
+    (api.searchYtmVideos as jest.Mock).mockResolvedValue([v]);
+    (api.searchWebVideos as jest.Mock).mockResolvedValue([]);
+    return resolveVideoId(song);
+  };
+  it('is held back and offered first; exactly 60 s, an unknown length and a choice are not', async () => {
+    expect(await find(LONG)).toBe('long1');
+    expect(heldVideo(song)).toMatchObject({ songSec: 200, videoSec: 285, video: { id: 'long1' } });
+    expect(knownSuggestions(song.id)?.[0]).toMatchObject({ id: 'long1', dur: 285 });
+    expect(heldVideo(song, 225)).toBeUndefined();
+    expect(heldVideo({ ...song, durationSec: undefined })).toBeUndefined();
+    chooseVideo(song.id, 'long1');
+    expect(heldVideo(song)).toBeUndefined();
+    expect(chosenVideo(song.id)?.id).toBe('long1');
+  });
+  it('a saved answer is checked too, without a lookup and without losing it', () => {
+    mockMem.set('video.counterparts.v4', JSON.stringify({ song1: { id: 'old', tier: 'A', at: Date.now(), v: 5, cands: [{ id: 'x', title: 'X', tier: 'C', score: 0.4, dur: 200 }, { id: 'old', title: 'Old', tier: 'A', score: 0.9, dur: 290 }] }, song2: { id: 'seenLong', tier: 'A', at: Date.now(), v: 5 } }));
+    _reloadForTests();
+    expect(heldVideo(song)?.video.id).toBe('old');
+    expect(knownSuggestions(song.id)?.map((c) => c.id)).toEqual(['old', 'x']);
+    expect(heldVideo({ ...song, id: 'song2' })?.videoSec).toBe(400);
+    expect(knownVideoId(song)).toBe('old');
+    expect(api.searchYtmVideos).not.toHaveBeenCalled();
+  });
+});
+
+describe('looser matching', () => {
+  const nai: Track = { ...song, id: 'nai', title: 'Mata Aaba Risauchhu', artists: [{ name: 'Nova' }], durationSec: 357 };
+  const sounds = { ...ytmTrack('sounds', 'म त अब रिसाउछु'), durationSec: 357 };
+  it('runs only when no layer found a video the strict way', async () => {
+    const strict = webCand('strict', 'Mata Aaba Risauchhu', 'Nova', 97_000, 357);
+    expect((await runChain(nai, { lyric: true }, deps({ ytmVideos: async () => [sounds], webVideos: async () => [strict] }))).best?.id).toBe('strict');
+    expect((await runChain(nai, { lyric: true }, deps({ ytmVideos: async () => [sounds] }))).best?.id).toBe('sounds');
+  });
+  it("offers YouTube's top results, and says so, when nothing matched", async () => {
+    (api.searchYtmVideos as jest.Mock).mockResolvedValue([ytmTrack('t1', 'Else', 'Other')]);
+    (api.searchWebVideos as jest.Mock).mockResolvedValue([webCand('t2', 'Other thing', 'Other')]);
+    expect(await resolveVideoId(song)).toBeNull();
+    expect(knownSuggestions(song.id)?.map((c) => c.id)).toEqual(['t2', 't1']);
+    expect(onlyTopResults(song.id)).toBe(true);
+  });
+  it('saved "no video" answers are dropped once, the user\'s own choices stay', () => {
+    const miss = { id: null, at: Date.now(), v: 5, cands: [] };
+    mockMem.set('video.counterparts.v4', JSON.stringify({ song1: miss, off: miss, mine: miss }));
+    mockMem.set('video.override.v1', JSON.stringify({ off: 'none', mine: 'picked' }));
+    _reloadForTests();
+    expect(videoLookupDue('song1')).toBe(true);
+    expect([videoLookupDue('off'), hasOverride('off'), knownVideoId({ ...song, id: 'off' })]).toEqual([false, true, null]);
+    expect(knownVideoId({ ...song, id: 'mine' })).toBe('picked');
   });
 });

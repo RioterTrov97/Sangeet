@@ -129,6 +129,9 @@ export function noteVideoDuration(videoId: string, sec: number | undefined): voi
   setJson(DUR_KEY, durations);
 }
 
+/** The video's length when it was ever seen. */
+export const knownVideoDuration = (videoId: string): number | undefined => durations[videoId];
+
 let realDeps: Deps | undefined;
 async function appDeps(): Promise<Deps> {
   if (realDeps) return realDeps;

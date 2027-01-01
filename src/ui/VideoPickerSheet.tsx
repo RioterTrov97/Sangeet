@@ -4,7 +4,7 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { chooseTvVideo, useRemote } from '../remote/phone';
-import { pickVideo } from '../video/controller';
+import { heldBack, pickVideo } from '../video/controller';
 import { useSuggestions, useVideoPicker, videoThumb, withSuggestions, type PickerRow } from '../video/picker';
 import type { Track } from '../youtube/models';
 import { tap } from './haptic';
@@ -32,7 +32,7 @@ function PickerBody({ track, close }: { track: Track; close: () => void }) {
         noVideo: () => chooseTvVideo(track.id, 'none'),
         reset: () => chooseTvVideo(track.id, null),
       }
-    : { ...local, rows: withSuggestions(local.rows, sugg, local.current) };
+    : { ...local, rows: withSuggestions(local.rows, sugg, heldBack(track) ? null : local.current).map((r) => (heldBack(track) ? { ...r, current: false } : r)) };
   const done = (fn: () => void) => () => {
     tap();
     fn();

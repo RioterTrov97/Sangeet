@@ -6,9 +6,10 @@
 import type { ArtistRef } from '../youtube/models';
 import { normalizeArtist, normalizeTitle, romanSkeleton } from '../lyrics/normalize';
 import { channelIsArtist } from './logic';
+import { dice, soundsLike } from './spelling';
 
 /** Bump when scoring changes enough that cached non-tier-A answers should be recomputed. */
-export const MATCHER_VERSION = 5;
+export const MATCHER_VERSION = 6;
 
 /** 'plain' = checked through `/next` and carries no YouTube Music label (a normal upload). */
 export type VideoKind = 'official' | 'ugc' | 'song' | 'plain';
@@ -43,6 +44,8 @@ export type MatchSong = {
 export type RankOptions = {
   /** Accept tier B (lyric video / visualiser / official audio) as `best` when there is no tier A. */
   allowLyric?: boolean;
+  /** Also accept titles that only sound alike (Devanagari, other spellings), for the artist's own or official video. Only once nothing passes without it. */
+  loose?: boolean;
 };
 
 // ---------- text helpers ----------
@@ -50,24 +53,6 @@ const strip = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLower
 export const compact = (s: string) => strip(s).replace(/[^\p{L}\p{N}]+/gu, '');
 const STOP = new Set(['the', 'a', 'an', 'of', 'and', 'feat', 'ft', 'from', 'official', 'video', 'song', 'movie', 'new', 'nepali', 'hindi', 'full', 'hd', '4k', 'music', 'lyrical', 'lyrics', 'lyric', 'audio']);
 const toks = (s: string) => strip(s).split(/[^\p{L}\p{N}]+/u).filter((t) => t && !STOP.has(t));
-
-function bigrams(s: string): Map<string, number> {
-  const m = new Map<string, number>();
-  for (let i = 0; i < s.length - 1; i++) {
-    const g = s.slice(i, i + 2);
-    m.set(g, (m.get(g) ?? 0) + 1);
-  }
-  return m;
-}
-
-function dice(a: string, b: string): number {
-  if (a.length < 2 || b.length < 2) return a === b ? 1 : 0;
-  const A = bigrams(a);
-  const B = bigrams(b);
-  let inter = 0;
-  for (const [g, n] of A) inter += Math.min(n, B.get(g) ?? 0);
-  return (2 * inter) / (a.length + b.length - 2);
-}
 
 function lev(a: string, b: string): number {
   const d: number[][] = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array<number>(b.length).fill(0)]);
@@ -190,15 +175,20 @@ export function mergeCandidates(pools: VideoCandidate[][]): VideoCandidate[] {
 }
 
 // ---------- scoring ----------
-type Parts = { s: number; t: number; art: number; own: boolean; ctx: number; dur: number; pop: number; official: number; kind: 'bad' | 'lyric' | 'video'; title: string };
+type Parts = { s: number; t: number; art: number; own: boolean; ctx: number; dur: number; pop: number; official: number; kind: 'bad' | 'lyric' | 'video'; title: string; /** The title passed only by sound. */ loose: boolean };
 
 const T_A = 0.62;
 const T_B = 0.5;
 const TITLE_GATE = 0.7;
+/** Least `soundsLike` that counts as the same title, and what it counts for (a little less than a title that reads the same). */
+const SOUND_GATE = 0.8;
+const SOUND_WEIGHT = 0.9;
+/** Share of the title that is enough to offer a video that also names the artist. */
+const PART_GATE = 0.5;
 
 const albumName = (song: MatchSong) => (typeof song.album === 'string' ? song.album : song.album?.name);
 
-function scoreOne(song: MatchSong, c: VideoCandidate): Parts {
+function scoreOne(song: MatchSong, c: VideoCandidate, bySound = false): Parts {
   const names = song.artists.map((a) => normalizeArtist(a.name)).filter(Boolean);
   const sTitle = song.title.toLowerCase();
   // Merged candidates: use the title that matches the song best.
@@ -211,14 +201,27 @@ function scoreOne(song: MatchSong, c: VideoCandidate): Parts {
       title = alt;
     }
   }
+  const titles = [c.title, ...(c.altTitles ?? [])];
+  const chNames = (c.channel?.name ?? '').split(', ');
+  const own = names.some((n) => channelIsArtist(chNames.map((x) => ({ name: x })), n, normalizeArtist) || (compact(n).length >= 4 && chNames.some((x) => compact(x).includes(compact(n)))));
+  const named = (x: string) => names.some((n) => compact(n).length >= 3 && compact(x).includes(compact(n)));
+  let loose = false;
+  if (bySound && t < TITLE_GATE) {
+    for (const x of titles) {
+      const like = own || named(x) ? soundsLike(song.title, x) : 0;
+      if (like >= SOUND_GATE && like * SOUND_WEIGHT > t) {
+        t = like * SOUND_WEIGHT;
+        title = x;
+        loose = true;
+      }
+    }
+  }
   const raw = title.toLowerCase();
   const rawNoTitle = raw.replace(normalizeTitle(song.title).toLowerCase(), '');
   const songLyric = LYRIC.test(sTitle);
   const bad = hasBadMarker(song.title, title);
   const isLyric = !songLyric && LYRIC.test(rawNoTitle);
-  const chNames = (c.channel?.name ?? '').split(', ');
-  const own = names.some((n) => channelIsArtist(chNames.map((x) => ({ name: x })), n, normalizeArtist) || (compact(n).length >= 4 && chNames.some((x) => compact(x).includes(compact(n)))));
-  const inTitle = names.some((n) => compact(n).length >= 3 && compact(title).includes(compact(n)));
+  const inTitle = named(title);
   const album = albumName(song);
   const parens = (song.title.match(/[(\[]([^)\]]*)[)\]]/g) ?? []).filter((p) => !/feat|ft\./i.test(p)).join(' ');
   const ctxToks = [...new Set([...toks(parens), ...toks(album && compact(album) !== compact(normalizeTitle(song.title)) ? album : '')])].filter((x) => x.length >= 4 && !/^(from|version|original|motion|picture|soundtrack|film)$/.test(x));
@@ -232,7 +235,7 @@ function scoreOne(song: MatchSong, c: VideoCandidate): Parts {
   const official = c.videoType === 'official' ? 1 : verified ? 0.6 : c.videoType === 'ugc' ? 0 : 0.2;
   const kind = bad ? 'bad' : isLyric ? 'lyric' : 'video';
   const s = 0.34 * t + 0.22 * art + 0.14 * dur + 0.12 * official + 0.18 * pop + (OFFICIALWORD.test(raw) ? 0.03 : 0);
-  return { s, t, art, own, ctx, dur, pop, official, kind, title };
+  return { s, t, art, own, ctx, dur, pop, official, kind, title, loose };
 }
 
 /** Names the song is credited to: its artists plus "(feat. X & Y)" credits in the title. */
@@ -253,12 +256,13 @@ const TIER_ORDER: Record<VideoTier, number> = { A: 0, B: 1, C: 2 };
  * Scores and tiers the candidates (already merged, see `mergeCandidates`). `ranked` holds every candidate that passed the title and
  * duration gates, tier A first, then B, then C, best score first. `best` is the top tier A (or the top tier B when `allowLyric`).
  * `needsVerify` marks a pick whose YouTube Music type or artist list is still unknown (plain-YouTube-only): look it up with `/next`,
- * merge the result in (`videoType`, `artists`) and rank again.
+ * merge the result in (`videoType`, `artists`) and rank again. With `loose`, a title that only sounds alike becomes a pick only on the
+ * artist's own channel or as an official upload naming the artist: never a fan upload.
  */
 export function rankVideoCandidates(song: MatchSong, candidates: VideoCandidate[], opts: RankOptions = {}): { ranked: Scored[]; best?: Scored } {
   const rows = candidates
     .filter((c) => c.id !== song.id && c.videoType !== 'song')
-    .map((c) => ({ c, p: scoreOne(song, c) }))
+    .map((c) => ({ c, p: scoreOne(song, c, opts.loose) }))
     .filter(({ p }) => p.t >= TITLE_GATE && p.dur > 0 && p.kind !== 'bad');
   // Popularity dominance among same-title candidates: the clip nobody watched is probably a re-upload.
   const vids = rows.filter(({ p }) => p.kind === 'video');
@@ -287,7 +291,8 @@ export function rankVideoCandidates(song: MatchSong, candidates: VideoCandidate[
       if (check !== 'fail') tier = 'B';
       needsVerify = tier === 'B' && (check === 'unknown' || c.videoType === undefined);
     }
-    return { ...c, title: p.title, altTitles: undefined, score: p.s, tier, needsVerify };
+    if (p.loose && !p.own && !(c.videoType === 'official' && p.art > 0)) tier = 'C';
+    return { ...c, title: p.title, altTitles: undefined, score: p.s, tier, needsVerify: needsVerify && tier !== 'C' };
   });
   out.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || b.score - a.score);
   const best = out.find((x) => x.tier === 'A') ?? (opts.allowLyric ? out.find((x) => x.tier === 'B') : undefined);
@@ -323,29 +328,19 @@ function labelFor(song: MatchSong, c: VideoCandidate, p: Parts, tier: VideoTier)
   return c.videoType === 'ugc' && !p.own ? 'Fan upload' : 'Video';
 }
 
-/**
- * Videos to offer when the song has no automatic one: first what ranked (see `rankVideoCandidates`), then looser ones it drops for their
- * length or because they are another performance (live, cover, extended). The title gate still holds, and where the length says nothing a
- * one-word title must also name the artist. Never used to pick a video automatically.
- */
-export function suggestVideos(song: MatchSong, candidates: VideoCandidate[], limit = MAX_SUGGESTIONS): Suggestion[] {
-  const { ranked } = rankVideoCandidates(song, candidates);
-  const tierOf = new Map(ranked.map((r) => [r.id, r.tier]));
-  const words = toks(normalizeTitle(song.title)).length;
-  const minLength = song.durationSec && song.durationSec < MIN_SUGGEST_S ? song.durationSec - 8 : MIN_SUGGEST_S;
-  const rows = candidates
-    .filter((c) => c.id !== song.id && c.videoType !== 'song' && !(c.durationSec && (c.durationSec < minLength || c.durationSec > MAX_UNKNOWN_S)))
-    .map((c) => ({ c, p: scoreOne(song, c), tier: tierOf.get(c.id) }))
-    .filter(({ c, p, tier }) => {
-      if (p.t < TITLE_GATE || neverOffer(song.title, p.title)) return false;
-      if (tier && song.durationSec && c.durationSec) return true;
-      return words > 1 || p.art > 0 || p.ctx > 0 || artistOverlap(song, [...(c.channel?.name ?? '').split(', '), ...(c.artists ?? []).map((a) => a.name)]);
-    })
-    .sort((a, b) => (a.tier ? TIER_ORDER[a.tier] : 3) - (b.tier ? TIER_ORDER[b.tier] : 3) || b.p.s - a.p.s);
+/** Long enough not to be a clip, short enough not to be a whole concert (unless the song is that long itself). */
+const offerLength = (song: MatchSong, c: VideoCandidate): boolean => {
+  const min = song.durationSec && song.durationSec < MIN_SUGGEST_S ? song.durationSec - 8 : MIN_SUGGEST_S;
+  return !(c.durationSec && (c.durationSec < min || c.durationSec > Math.max(MAX_UNKNOWN_S, (song.durationSec ?? 0) + 130)));
+};
+
+type Row = { c: VideoCandidate; p: Parts; tier?: VideoTier };
+
+/** Rows as suggestions, without the same upload twice (the same title at the same length). */
+function toSuggestions(song: MatchSong, rows: Row[], limit: number): Suggestion[] {
   const out: Suggestion[] = [];
   const seen: { title: string; dur?: number }[] = [];
   for (const { c, p, tier = 'C' } of rows) {
-    // The same upload twice: the same title at the same length.
     const title = compact(p.title);
     if (seen.some((x) => x.title === title && Math.abs((x.dur ?? 0) - (c.durationSec ?? 0)) <= 2)) continue;
     seen.push({ title, dur: c.durationSec });
@@ -353,4 +348,35 @@ export function suggestVideos(song: MatchSong, candidates: VideoCandidate[], lim
     if (out.length >= limit) break;
   }
   return out;
+}
+
+/**
+ * Videos to offer when the song has no automatic one. First the artist's own uploads of the song (also live ones and covers), then what
+ * ranked (see `rankVideoCandidates`), then looser ones it drops for their length or because they are another performance, and last those
+ * that share part of the title and name the artist. Where the length says nothing a one-word title must also name the artist. Never used to
+ * pick a video automatically.
+ */
+export function suggestVideos(song: MatchSong, candidates: VideoCandidate[], limit = MAX_SUGGESTIONS): Suggestion[] {
+  const { ranked } = rankVideoCandidates(song, candidates, { loose: true });
+  const tierOf = new Map(ranked.map((r) => [r.id, r.tier]));
+  const oneWord = toks(normalizeTitle(song.title)).length <= 1;
+  const order = ({ p, tier }: Row) => (p.t < TITLE_GATE ? 5 : p.own && tier !== 'A' ? 1 : tier ? [0, 2, 3][TIER_ORDER[tier]] : 4);
+  const rows = candidates
+    .filter((c) => c.id !== song.id && c.videoType !== 'song' && offerLength(song, c))
+    .map((c): Row => ({ c, p: scoreOne(song, c, true), tier: tierOf.get(c.id) }))
+    .filter(({ c, p, tier }) => {
+      if (neverOffer(song.title, p.title)) return false;
+      if (p.t < TITLE_GATE) return p.t >= PART_GATE && p.art > 0;
+      if (tier && song.durationSec && c.durationSec) return true;
+      return !oneWord || p.art > 0 || p.ctx > 0 || artistOverlap(song, [...(c.channel?.name ?? '').split(', '), ...(c.artists ?? []).map((a) => a.name)]);
+    })
+    .sort((a, b) => order(a) - order(b) || b.p.s - a.p.s);
+  return toSuggestions(song, rows, limit);
+}
+
+/** When not even a loose match turned up: YouTube's own top results in its order, without clips; karaoke, reactions and the like last. */
+export function topResults(song: MatchSong, candidates: VideoCandidate[], limit = MAX_SUGGESTIONS): Suggestion[] {
+  const rows = candidates.filter((c) => c.id !== song.id && c.videoType !== 'song' && !(c.durationSec && c.durationSec < MIN_SUGGEST_S)).map((c): Row => ({ c, p: scoreOne(song, c) }));
+  const last = ({ p }: Row) => Number(neverOffer(song.title, p.title));
+  return toSuggestions(song, rows.sort((a, b) => last(a) - last(b)), limit);
 }

@@ -1,6 +1,6 @@
 import { readFileSync } from 'fs';
 import { join } from 'path';
-import { MAX_SUGGESTIONS, mergeCandidates, rankVideoCandidates, suggestVideos, type VideoCandidate } from './match';
+import { MAX_SUGGESTIONS, mergeCandidates, rankVideoCandidates, suggestVideos, topResults, type VideoCandidate } from './match';
 
 const song = { id: 's', title: 'Night Ferry', artists: [{ name: 'Harbour Lights' }], durationSec: 228 };
 let n = 0;
@@ -60,4 +60,44 @@ it('fixture: suggesting changes no automatic pick and never offers audio-only tr
     expect(sugg.every((x) => x.videoType !== 'song')).toBe(true);
     if (process.env.SHOW) console.log(s.song.title, '|', s.song.artists[0]?.name, s.song.durationSec, '\n', sugg.map((x) => `${x.tier} ${x.label} ${x.durationSec} ${x.title} [${x.channel?.name}]`).join('\n '));
   }
+});
+
+describe('titles in another script or spelling', () => {
+  const nai = { id: 's', title: 'Nai Malai Tyahi Keti Chahincha', artists: [{ name: 'Prakash Poudel' }], durationSec: 272 };
+  const TITLE = 'NAI MALAI ...(आमा तेहि केटि चाहिन्छ ) PRAKASH POUDEL  Nepali SONG OF THE YEAR 2001-CRYING LAF-3 Much';
+  const own = c(TITLE, 'Prakash Poudel', 259, { id: 'own', views: 1_200_000, videoType: 'official' });
+  const other = c('Nai Malai Thaha Chhaina', 'Sanjib Parajuli', 262, { views: 90_000_000, videoType: 'official' });
+  const fan = c('Nai malai tehi keti chahinxa by Prakash poudel', 'Someone', 272, { id: 'fan', views: 90_000_000, videoType: 'ugc' });
+
+  it("the artist's own video is picked, for the song's title and for the spelling a user types", () => {
+    expect(rankVideoCandidates(nai, [own, other]).best).toBeUndefined();
+    expect(rankVideoCandidates(nai, [own, other, fan], { loose: true }).best?.id).toBe('own');
+    expect(rankVideoCandidates({ ...nai, title: 'Nai malai teii keti chainxa' }, [other, own], { loose: true }).best?.id).toBe('own');
+  });
+  it('a fan upload or another artist never is, only a suggestion', () => {
+    const mata = { id: 's', title: 'Mata Aaba Risauchhu', artists: [{ name: 'Kumar Sanu' }], durationSec: 357 };
+    const upload = c('Ma ta aba risauchu boldai boldina by kumar sanu best ever song.', 'UPN', 357, { views: 1_500_000, videoType: 'ugc' });
+    expect(rankVideoCandidates(mata, [upload], { loose: true }).best).toBeUndefined();
+    expect(suggestVideos(mata, [upload])).toHaveLength(1);
+    expect(rankVideoCandidates(nai, [c(TITLE, 'Other Singer', 259, { title: 'आमा मलाई त्यही केटी चाहिन्छ', videoType: 'official', views: 9_000_000 })], { loose: true }).ranked).toEqual([]);
+  });
+  it('the artist\'s own live version or cover comes first, labelled as one', () => {
+    const list = [c('Night Ferry', 'Someone', 228), c('Night Ferry (cover song)', 'Harbour Lights', 228)];
+    expect(suggestVideos(song, list).map((x) => [x.channel?.name, x.label])).toEqual([['Harbour Lights', 'Cover'], ['Someone', 'Video']]);
+  });
+  it('half the title is enough with the artist, and comes last', () => {
+    const long = { ...song, title: 'Lanterns Over Quiet Water' };
+    const list = [c('Harbour Lights new hit: lanterns and water in autumn', 'Fan', 228), c('Lanterns and water in autumn', 'Fan', 228), c('Lanterns Over Quiet Water', 'Fan', 240)];
+    expect(suggestVideos(long, list).map((x) => x.id)).toEqual([list[2].id, list[0].id]);
+  });
+});
+
+describe('topResults', () => {
+  it("keeps YouTube's order, without clips, repeats and audio-only tracks", () => {
+    const list = [c('Something else', 'A', 200), c('Short', 'B', 20), c('Something else', 'A', 201), c('Song', 'C', 200, { videoType: 'song' }), c('Another', 'D', 300)];
+    expect(topResults(song, list).map((x) => x.title)).toEqual(['Something else', 'Another']);
+  });
+  it('puts karaoke last and keeps long videos', () => {
+    expect(topResults(song, [c('X karaoke', 'A', 200), c('All night', 'B', 5000), c('Y', 'B', 200)]).map((x) => x.title)).toEqual(['All night', 'Y', 'X karaoke']);
+  });
 });

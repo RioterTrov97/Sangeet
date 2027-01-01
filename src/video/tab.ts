@@ -26,6 +26,11 @@ export function isOtherRecording(p: { songSec?: number; videoSec?: number; label
   return Math.abs(p.videoSec - p.songSec) > (version ? SAME_LENGTH_S : LYRICS_MAP_LIMIT_S);
 }
 
+/** An automatic video that is longer or shorter than the song by more than this is offered, not played. */
+export const MAX_AUTO_DIFF_S = 60;
+/** True when both lengths are known and too far apart for a video to play by itself. */
+export const lengthsDiffer = (songSec: number | undefined, videoSec: number | undefined): boolean => !!songSec && !!videoSec && Math.abs(videoSec - songSec) > MAX_AUTO_DIFF_S;
+
 /** The line under a chosen video: "Live version, from Harbour Lights". */
 export function videoCaption(label: VideoLabel, channel: string | undefined): string {
   const what = label === 'Live' ? 'Live version' : label;

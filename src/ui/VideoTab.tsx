@@ -7,8 +7,9 @@ import { StyleSheet } from 'react-native-unistyles';
 import { useIsOffline } from '../downloads/net';
 import { isLocalId } from '../local/id';
 import { formatDuration } from '../player/format';
-import { changeVideo, openVideoTab, pickVideo, useVideoStore } from '../video/controller';
-import { canChooseVideo, chosenVideo, hasOverride, isUserChoice, videoLookupFailed, type SlimCand } from '../video/counterpart';
+import { usePlayerStore } from '../player/store';
+import { changeVideo, heldBack, openVideoTab, pickVideo, useVideoStore } from '../video/controller';
+import { canChooseVideo, chosenVideo, hasOverride, isUserChoice, onlyTopResults, videoLookupFailed, type SlimCand } from '../video/counterpart';
 import { TIER_LABEL, useSuggestions, videoThumb } from '../video/picker';
 import { videoCaption, videoTabView } from '../video/tab';
 import type { Track } from '../youtube/models';
@@ -30,6 +31,7 @@ export function VideoTab({ track, width, maxHeight, fg, accent }: { track: Track
   const videoId = useVideoStore((v) => v.videoId);
   const offline = useIsOffline();
   const list = useSuggestions(track.id);
+  usePlayerStore((s) => s.duration); // the song's length, where the song itself does not carry it
   const view = videoTabView({ playing, local: isLocalId(track.id), offline, looking: busy, failed: videoLookupFailed(track.id), suggestions: canChooseVideo(track) ? list?.length : 0 });
 
   if (view === 'playing') {
@@ -50,7 +52,16 @@ export function VideoTab({ track, width, maxHeight, fg, accent }: { track: Track
   }
   if (view === 'list') {
     const turnedOff = hasOverride(track.id) && !isUserChoice(track.id, chosenVideo(track.id)?.id);
-    const title = turnedOff ? 'You chose no video' : chosenVideo(track.id) ? 'Choose a video' : 'No music video found';
+    const held = heldBack(track);
+    const { title, body } = turnedOff
+      ? { title: 'You chose no video', body: 'Changed your mind? Tap one to play.' }
+      : held
+        ? { title: 'This video is a different length', body: `The song is ${formatDuration(held.songSec)}, the video ${formatDuration(held.videoSec)}. Tap to play it.` }
+        : chosenVideo(track.id)
+          ? { title: 'Choose a video', body: 'One of these might be right. Tap to play.' }
+          : onlyTopResults(track.id)
+            ? { title: 'Nothing matched closely', body: "These are YouTube's top results." }
+            : { title: 'No music video found', body: list!.length > 1 ? 'One of these might be right. Tap to play.' : 'This one might be right. Tap to play.' };
     return (
       <Scroll width={width} maxHeight={maxHeight}>
         <View style={styles.head}>
@@ -58,7 +69,7 @@ export function VideoTab({ track, width, maxHeight, fg, accent }: { track: Track
             {title}
           </Text>
           <Text maxFontSizeMultiplier={MAX_TEXT} style={[styles.body, { color: note ? fg.text : fg.dim }]} accessibilityLiveRegion="polite">
-            {note ?? (turnedOff ? 'Changed your mind? Tap one to play.' : list!.length > 1 ? 'One of these might be right. Tap to play.' : 'This one might be right. Tap to play.')}
+            {note ?? body}
           </Text>
         </View>
         {list!.slice(0, SHOWN).map((c) => (

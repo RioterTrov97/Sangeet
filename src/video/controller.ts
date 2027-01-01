@@ -14,7 +14,7 @@ import { backgroundSustained } from '../util/sustain';
 import type { Track } from '../youtube/models';
 import { isOffline, onNetChange } from '../downloads/net';
 import { isLocalId } from '../local/id';
-import { chosenVideo, chooseVideo, dropUnplayableChoice, forgetFailedLookup, hasOverride, isUserChoice, knownVideoId, loadSuggestions, markVideoUnplayable, onVideoChosen, recheckVideo, resolveVideoId } from './counterpart';
+import { chosenVideo, chooseVideo, dropUnplayableChoice, forgetFailedLookup, hasOverride, heldVideo, isUserChoice, knownVideoId, loadSuggestions, markVideoUnplayable, onVideoChosen, recheckVideo, resolveVideoId } from './counterpart';
 import { ensureOffset, noteVideoDuration, offsetSec } from './offsets';
 import { audioCheck, canEnter, exitAction, extrapolateTime, nextPhase, type Phase, type PhaseEvent } from './handover';
 import { isOtherRecording } from './tab';
@@ -236,6 +236,17 @@ async function loadVideo(track: Track, videoId: string, startAt: number, autopla
   }
 }
 
+/** The song's length: its own, or what the audio player has for it. */
+const songLength = (track: Track): number | undefined => track.durationSec ?? (!videoFlag.active && currentTrack()?.id === track.id ? playerState().duration || undefined : undefined);
+/** The song's automatic video when it is too different in length to play by itself (see `heldVideo`). */
+export const heldBack = (track: Track) => heldVideo(track, songLength(track));
+/** The video to play for a song without asking; null when there is none or it is held back for its length. */
+async function autoplayId(track: Track): Promise<string | null> {
+  const id = await resolveVideoId(track);
+  return id && heldBack(track) ? null : id;
+}
+const noVideoText = (track: Track) => (heldBack(track) ? 'The video is a different length' : 'No video for this song');
+
 /** While a video plays, resolves the NEXT song's video id and streams so Next does not wait for the chain or the extractor. */
 let prefetchTimer: ReturnType<typeof setTimeout> | undefined;
 function scheduleNextPrefetch(): void {
@@ -246,7 +257,7 @@ function scheduleNextPrefetch(): void {
     const next = s.queue[s.index + 1] ?? (s.repeat === 'all' ? s.queue[0] : undefined);
     if (!next || next.id === s.queue[s.index]?.id) return;
     try {
-      const id = await resolveVideoId(next);
+      const id = await autoplayId(next);
       if (id && videoFlag.active) prefetchVideoStreams(id);
     } catch {}
   }, 2500); // after the current video has started, so the two do not compete
@@ -405,7 +416,8 @@ export function enterVideo(track: Track, opts: { /** Video time to start at, for
  * "Watch video" from a menu: always ends in Video mode when a video resolves. Starts the song when it is not the
  * current track, forgets an earlier failure for it (a failed attempt must not make the item dead), and retries once
  * when an enter/exit is still running. Timing never blocks it: an unknown song/video offset starts at offset 0 and the
- * lyrics carry "May be out of sync"; a different cut stretches them over the video (see lyricsStretchFor).
+ * lyrics carry "May be out of sync"; a different cut stretches them over the video (see lyricsStretchFor). On the phone a video held back
+ * for its length (see `heldBack`) is offered on the Video tab instead.
  */
 export async function watchVideo(track: Track): Promise<boolean> {
   videoFailed.delete(track.id);
@@ -423,6 +435,10 @@ export async function watchVideo(track: Track): Promise<boolean> {
       if (await enterVideo(track)) return true;
       if (phase === 'idle' || carPlay) break;
       await sleep(500);
+    }
+    if (heldBack(track) && cur()?.id === track.id) {
+      void openVideoTab(track);
+      return false;
     }
     if (!useVideoStore.getState().error && !carPlay) {
       logWarn('video', `watch ${track.id} gave up: phase=${phase} active=${videoFlag.active} failedBefore=${videoFailed.has(track.id)} app=${AppState.currentState}`);
@@ -451,7 +467,7 @@ export function leaveVideoTab(): void {
 }
 
 /**
- * The Video tab was tapped. A known video plays at once. Otherwise the song keeps playing while we look; a video that turns up plays only
+ * The Video tab was tapped. A known video plays at once, unless its length is too far from the song's: then it is offered first in the list. Otherwise the song keeps playing while we look; a video that turns up plays only
  * if the user is still on this tab and song, and without one the tab offers others. `again` runs the whole lookup afresh.
  */
 export async function openVideoTab(track: Track, again = false): Promise<void> {
@@ -472,6 +488,7 @@ export async function openVideoTab(track: Track, again = false): Promise<void> {
         id = knownVideoId(track);
       }
     }
+    if (id && heldBack(track)) return; // the list shows it
     if (here() && id) await playOnTab(track, here);
   } catch (e) {
     logWarn('video', 'the Video tab could not look', e instanceof Error ? e.message : e);
@@ -544,10 +561,10 @@ async function enterInner(track: Track, ownStart: number): Promise<boolean> {
   dropPending();
   const my = pendingEnter;
   set({ loading: true, error: undefined });
-  const videoId = await resolveVideoId(track);
+  const videoId = await autoplayId(track);
   if (my !== pendingEnter) return false;
   if (!videoId) {
-    set({ loading: false, error: 'No video for this song' });
+    set({ loading: false, error: noVideoText(track) });
     return false;
   }
   wantedVideoId = videoId;
@@ -907,7 +924,7 @@ function onSkipping(target: Track | undefined): void {
   if (!videoFlag.active || !target || carPlay) return;
   set({ loading: true });
   const id = knownVideoId(target);
-  if (!id || id === wantedVideoId) return;
+  if (!id || id === wantedVideoId || heldBack(target)) return;
   log('video', `next: loading ${id} at the tap +${sinceSkipTap()} ms`);
   deferOffset(target, id);
   void loadVideo(target, id, 0, true, true);
@@ -922,7 +939,7 @@ async function onTrackChanged(id: string): Promise<void> {
   const my = ++advanceSeq;
   if (sinceSkipTap() >= 0) log('video', `next: native change seen +${sinceSkipTap()} ms after the tap`);
   set({ loading: true });
-  const action = nextModeAfterAdvance(await resolveVideoId(track));
+  const action = nextModeAfterAdvance(await autoplayId(track));
   if (sinceSkipTap() >= 0) log('video', `next: video id resolved +${sinceSkipTap()} ms`);
   if (my !== advanceSeq || !videoFlag.active) return;
   if (action.kind === 'video') {
@@ -933,8 +950,8 @@ async function onTrackChanged(id: string): Promise<void> {
     deferOffset(track, action.videoId);
     await loadVideo(track, action.videoId, at, true, true);
   } else {
-    log('video', 'advance: no video for next track, falling back to song');
-    await exitVideo({ play: true, at: 0, error: 'No video for this song' });
+    log('video', `advance: ${heldBack(track) ? 'the video is a different length' : 'no video'} for next track, falling back to song`);
+    await exitVideo({ play: true, at: 0, error: noVideoText(track) });
   }
 }
 

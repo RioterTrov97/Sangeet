@@ -103,12 +103,17 @@ export async function searchAll(query: string): Promise<Shelf[]> {
   return q(`searchAll "${query}"`, async () => mapSearchAll(await (await getSession()).music.search(query)).map((sh) => ({ ...sh, items: preferOfficial(sh.items) })));
 }
 
+/**
+ * Every item of a filtered search. YouTube Music puts a block of its own above the results when it corrects the spelling ("Showing results
+ * for", "Did you mean"), so the results are not always the first block.
+ */
+export const filteredItems = (res: { contents?: unknown }): MusicItem[] => mapSearchItems([...((res.contents as Iterable<unknown> | undefined) ?? [])]);
+
 /** Filtered search with continuation. */
 export async function search(query: string, type: SearchType): Promise<Page<MusicItem>> {
   return q(`search ${type} "${query}"`, async () => {
     const yt = await getSession();
     const res = await yt.music.search(query, { type });
-    const shelf = res.contents?.[0];
     const pageOf = (items: MusicItem[], hasMore: boolean, c: any): Page<MusicItem> => ({
       items,
       next: hasMore
@@ -118,7 +123,7 @@ export async function search(query: string, type: SearchType): Promise<Page<Musi
           }
         : undefined,
     });
-    return pageOf(preferOfficial(mapSearchItems(shelf ? [shelf] : [])), res.has_continuation, res);
+    return pageOf(preferOfficial(filteredItems(res)), res.has_continuation, res);
   });
 }
 
@@ -193,8 +198,7 @@ export async function getVideoCounterpart(videoId: string): Promise<string | nul
 export async function searchYtmVideos(query: string): Promise<Track[]> {
   return q(`searchYtmVideos "${query}"`, async () => {
     const res = await (await getSession()).music.search(query, { type: 'video' });
-    const shelf = res.contents?.[0];
-    return mapSearchItems(shelf ? [shelf] : []).filter((i): i is Track => i.kind === 'track');
+    return filteredItems(res).filter((i): i is Track => i.kind === 'track');
   }, 'high');
 }
 

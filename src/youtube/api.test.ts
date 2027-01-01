@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { Innertube } from 'youtubei.js/react-native';
 
 import { moodSongs } from '../home/discover';
-import { FALLBACK_MOODS, channelIdOf, getMoodPage, getSession, homeMorePage, parseCharts, parseExplore, regionFromLocale, getAlbum, getArtist, getHome, parseMoods, getPlaylist, getSearchSuggestions, getUpNext, search, searchAll, setSessionForTests } from './api';
+import { FALLBACK_MOODS, searchYtmVideos, channelIdOf, getMoodPage, getSession, homeMorePage, parseCharts, parseExplore, regionFromLocale, getAlbum, getArtist, getHome, parseMoods, getPlaylist, getSearchSuggestions, getUpNext, search, searchAll, setSessionForTests } from './api';
 import type { Track } from './models';
 
 jest.mock('../util/storage', () => ({ getJson: () => undefined, setJson: () => {}, storage: { getString: () => undefined, set: () => {}, remove: () => {} } }));
@@ -110,6 +110,18 @@ describe('mappers on recorded fixtures', () => {
     const vids = (await search('x', 'video')).items as Track[];
     expect(vids.length).toBeGreaterThan(3);
     expect(vids.every((t) => t.videoType === 'official' || t.videoType === 'ugc')).toBe(true);
+  });
+
+  // YouTube Music puts its own block above the results when it corrects the spelling; these two were recorded (and trimmed) with one.
+  it('search reads past "Showing results for" and "Did you mean"', async () => {
+    await use('search_songs_corrected');
+    const songs = (await search('Nai malai teii keti chainxa', 'song')).items as Track[];
+    expect(songs).toHaveLength(3);
+    expect(songs[0]).toMatchObject({ id: '1FywudUIme8', title: 'Nai Malai Tyahi Keti Chahincha' });
+    await use('search_videos_corrected');
+    const vids = await searchYtmVideos('Bainsako Yo Huri Udit Narayan Jha');
+    expect(vids).toHaveLength(3);
+    vids.forEach(expectTrack);
   });
 
   it('suggestions and home', async () => {

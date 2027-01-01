@@ -1,4 +1,4 @@
-import { isOtherRecording, videoCaption, videoTabView } from './tab';
+import { isOtherRecording, lengthsDiffer, videoCaption, videoTabView } from './tab';
 
 const idle = { playing: false, local: false, offline: false, looking: false, failed: false, suggestions: 0 as number | undefined };
 
@@ -37,6 +37,12 @@ describe('isOtherRecording', () => {
     expect(isOtherRecording({ videoSec: 302, label: 'Video', offsetKnown: false })).toBe(false);
     expect(isOtherRecording({ ...p, videoSec: 302, label: 'Live', offsetKnown: true })).toBe(false);
   });
+});
+
+it('lengths differ only beyond 60 s, and only when both are known', () => {
+  expect([260, 261, 140, 139].map((v) => lengthsDiffer(200, v))).toEqual([false, true, false, true]);
+  expect(lengthsDiffer(undefined, 500)).toBe(false);
+  expect(lengthsDiffer(200, undefined)).toBe(false);
 });
 
 it('captions name the version and the channel', () => {
