@@ -2,14 +2,16 @@ import Constants from 'expo-constants';
 import * as Device from 'expo-device';
 import { useMemo, useState } from 'react';
 import Animated from 'react-native-reanimated';
-import { Platform, Pressable, Share, Text, View } from 'react-native';
+import { Platform, Share, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
+import { setUsesSearchButton, usesSearchButton } from '../carplay/searchEntry';
 import { ConnectByIp } from '../remote/ConnectByIp';
 import { clearLogs, logFileUri, readLogLines, type LogEntry, type LogLevel } from '../util/logFile';
 import { useHealth } from '../youtube/resolver/health';
 import { Header, Screen, useScreenTop } from './Layout';
 import { useScrollY } from './scroll';
+import { Chip, Pill } from './Controls';
 
 const LEVELS: ('all' | LogLevel)[] = ['all', 'W', 'E'];
 const LEVEL_NAME = { all: 'All', I: 'Info', W: 'Warn+', E: 'Errors' } as const;
@@ -25,6 +27,7 @@ export function DiagnosticsScreen() {
   const topInset = useScreenTop('header');
   const records = useHealth((s) => s.records);
   const [rev, setRev] = useState(0);
+  const [carButton, setCarButton] = useState(usesSearchButton);
   const [tag, setTag] = useState<string>('all');
   const [level, setLevel] = useState<'all' | LogLevel>('all');
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `rev` is the refresh trigger for the file read
@@ -58,32 +61,32 @@ export function DiagnosticsScreen() {
         ))}
       </View>
       <View style={styles.block}>
+        {Platform.OS === 'ios' ? (
+          <>
+            <Text style={styles.h}>CarPlay search</Text>
+            <View style={styles.pills}>
+              <Chip label="Card" selected={!carButton} onPress={() => { setUsesSearchButton(false); setCarButton(false); }} />
+              <Chip label="Button" selected={carButton} onPress={() => { setUsesSearchButton(true); setCarButton(true); }} />
+            </View>
+            <Text style={styles.dim}>If the keyboard in CarPlay does not type, try Button, then reconnect CarPlay.</Text>
+          </>
+        ) : null}
         <ConnectByIp />
         <Text style={styles.h}>Logs</Text>
         <View style={styles.pills}>
           {LEVELS.map((l) => (
-            <Pressable key={l} onPress={() => setLevel(l)} style={[styles.pill, level === l && styles.pillOn]} accessibilityRole="button" accessibilityState={{ selected: level === l }} accessibilityLabel={`Level ${LEVEL_NAME[l === 'all' ? 'all' : l]}`}>
-              <Text style={[styles.pillText, level === l && styles.pillTextOn]}>{LEVEL_NAME[l === 'all' ? 'all' : l]}</Text>
-            </Pressable>
+            <Chip key={l} label={LEVEL_NAME[l === 'all' ? 'all' : l]} selected={level === l} onPress={() => setLevel(l)} />
           ))}
         </View>
         <View style={styles.pills}>
           {tags.map((t) => (
-            <Pressable key={t} onPress={() => setTag(t)} style={[styles.pill, tag === t && styles.pillOn]} accessibilityRole="button" accessibilityState={{ selected: tag === t }} accessibilityLabel={`Tag ${t}`}>
-              <Text style={[styles.pillText, tag === t && styles.pillTextOn]}>{t}</Text>
-            </Pressable>
+            <Chip key={t} label={t} selected={tag === t} onPress={() => setTag(t)} />
           ))}
         </View>
         <View style={styles.pills}>
-          <Pressable style={styles.btn} onPress={() => void share()} accessibilityRole="button" accessibilityLabel="Share log file">
-            <Text style={styles.btnText}>Share log file</Text>
-          </Pressable>
-          <Pressable style={styles.btn} onPress={() => setRev(rev + 1)} accessibilityRole="button" accessibilityLabel="Refresh logs">
-            <Text style={styles.btnText}>Refresh</Text>
-          </Pressable>
-          <Pressable style={styles.btn} onPress={() => { clearLogs(); setRev(rev + 1); }} accessibilityRole="button" accessibilityLabel="Clear logs">
-            <Text style={styles.btnText}>Clear</Text>
-          </Pressable>
+          <Pill label="Share log file" a11y="Share log file" onPress={() => void share()} />
+          <Pill label="Refresh" a11y="Refresh logs" onPress={() => setRev(rev + 1)} />
+          <Pill label="Clear" a11y="Clear logs" onPress={() => { clearLogs(); setRev(rev + 1); }} />
         </View>
         <Text style={styles.dim}>{`${shown.length} of ${lines.length} lines, newest first. Cookies, tokens and Authorization headers are redacted.`}</Text>
       </View>
@@ -120,10 +123,4 @@ const styles = StyleSheet.create((theme) => ({
   warn: { color: '#E8B44C' },
   bad: { color: theme.colors.error },
   pills: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
-  pill: { paddingHorizontal: theme.spacing.md, paddingVertical: theme.spacing.xs, borderRadius: theme.radii.full, backgroundColor: theme.colors.surfaceElevated },
-  pillOn: { backgroundColor: theme.colors.accent },
-  pillText: { color: theme.colors.text, ...theme.typography.body },
-  pillTextOn: { color: '#000' },
-  btn: { paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.sm, borderRadius: theme.radii.full, backgroundColor: theme.colors.surfaceElevated },
-  btnText: { color: theme.colors.text, ...theme.typography.body },
 }));

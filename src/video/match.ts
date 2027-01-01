@@ -8,7 +8,7 @@ import { normalizeArtist, normalizeTitle, romanSkeleton } from '../lyrics/normal
 import { channelIsArtist } from './logic';
 
 /** Bump when scoring changes enough that cached non-tier-A answers should be recomputed. */
-export const MATCHER_VERSION = 4;
+export const MATCHER_VERSION = 5;
 
 /** 'plain' = checked through `/next` and carries no YouTube Music label (a normal upload). */
 export type VideoKind = 'official' | 'ugc' | 'song' | 'plain';
@@ -115,6 +115,10 @@ export function titleSim(songTitle: string, candTitle: string): number {
 
 // ---------- marker words ----------
 const BAD = /\b(live|cover|covered|karaoke|reaction|remix|slowed|sped|reverb|lofi|lo-fi|instrumental|8d|nightcore|tribute|acoustic|unplugged|amv|gmv|fan ?made|mashup|piano|guitar|violin|bass ?boosted|1 ?hour|loop|tutorial|lesson|parody|jukebox|collection|nonstop|dj|performance|performing|behind the scenes|making of|teaser|trailer|status|shorts|dance|choreography|concert|cover version|session|mix|flip|remake|reprise|edit|version 2)\b/;
+/** The markers in BAD that are still the song, only another performance of it: never an automatic pick, but fine to offer. */
+const LIVE = /\b(live|unplugged|performance|performing|concert|session)\b/;
+const COVER = /\b(cover|covered|cover version|tribute|piano|guitar|violin)\b/;
+const VERSION_WORDS = /\b(live|unplugged|performance|performing|concert|session|cover version|cover|covered|tribute|piano|guitar|violin|acoustic)\b/g;
 const LYRIC = /\b(lyrics?|lyrical|lyric video|visuali[sz]er|official audio|audio|full audio|art ?track|with lyrics)\b/;
 const OFFICIALWORD = /\b(official|full video|video song|full song|music video|mv|m\/v)\b/;
 
@@ -142,6 +146,15 @@ export function durationFactor(d: number, strongOfficial = false): number {
   if (d >= -20 && d < -8) return 0.5;
   if (strongOfficial && d >= -140 && d <= 130) return 0.6;
   return 0;
+}
+
+/** Longest video accepted for a song of unknown length: beyond this it is a loop, a compilation or a whole concert. */
+const MAX_UNKNOWN_S = 15 * 60;
+/** Songs tapped in Search or on Home often arrive without a length: then a video's length only rules out very long ones. */
+function lengthFactor(songSec: number | undefined, videoSec: number | undefined, strongOfficial: boolean): number {
+  if (!videoSec) return 1;
+  if (!songSec) return videoSec <= MAX_UNKNOWN_S ? 0.6 : 0;
+  return durationFactor(videoSec - songSec, strongOfficial);
 }
 
 // ---------- merging ----------
@@ -211,12 +224,10 @@ function scoreOne(song: MatchSong, c: VideoCandidate): Parts {
   const ctxToks = [...new Set([...toks(parens), ...toks(album && compact(album) !== compact(normalizeTitle(song.title)) ? album : '')])].filter((x) => x.length >= 4 && !/^(from|version|original|motion|picture|soundtrack|film)$/.test(x));
   const ctx = ctxToks.length && ctxToks.some((x) => toks(title).includes(x)) ? 0.7 : 0;
   const art = own ? 1 : inTitle ? 0.8 : 0;
-  const songSec = song.durationSec ?? 0;
-  const d = (c.durationSec ?? songSec) - songSec;
   const views = c.views ?? 0;
   const verified = !!c.channel?.verified || c.videoType === 'official';
   const strong = verified && views >= 2_000_000;
-  const dur = durationFactor(d, strong);
+  const dur = lengthFactor(song.durationSec, c.durationSec, strong);
   const pop = views <= 0 ? 0 : Math.min(1, Math.max(0, (Math.log10(views) - 4) / 4)); // 10k -> 0, 100M -> 1
   const official = c.videoType === 'official' ? 1 : verified ? 0.6 : c.videoType === 'ugc' ? 0 : 0.2;
   const kind = bad ? 'bad' : isLyric ? 'lyric' : 'video';
@@ -281,4 +292,65 @@ export function rankVideoCandidates(song: MatchSong, candidates: VideoCandidate[
   out.sort((a, b) => TIER_ORDER[a.tier] - TIER_ORDER[b.tier] || b.score - a.score);
   const best = out.find((x) => x.tier === 'A') ?? (opts.allowLyric ? out.find((x) => x.tier === 'B') : undefined);
   return { ranked: out, best };
+}
+
+// ---------- suggestions ----------
+/** What a suggested video is, as far as its title and its YouTube data say; "Video" when unsure. */
+export type VideoLabel = 'Music video' | 'Live' | 'Cover' | 'Lyric video' | 'Fan upload' | 'Video';
+export type Suggestion = Scored & { label: VideoLabel };
+
+/** Shorter than this is a clip (a Short, a teaser), unless the song itself is that short. */
+const MIN_SUGGEST_S = 61;
+/** Kept per song: three are shown, the rest step in when one will not play. */
+export const MAX_SUGGESTIONS = 6;
+
+const withoutTitle = (songTitle: string, candTitle: string) => candTitle.normalize('NFKC').replace(/_/g, ' ').toLowerCase().replace(normalizeTitle(songTitle).toLowerCase(), ' ');
+
+/** Karaoke, reactions, slowed edits, tutorials, teasers ...: still wrong once "live", "cover" and the like are left out. Markers in the song's own title are fine. */
+function neverOffer(songTitle: string, candTitle: string): boolean {
+  let rest = withoutTitle(songTitle, candTitle).replace(VERSION_WORDS, ' ');
+  for (const m of songTitle.toLowerCase().match(new RegExp(BAD.source, 'g')) ?? []) rest = rest.split(m).join(' ');
+  return BAD.test(rest);
+}
+
+function labelFor(song: MatchSong, c: VideoCandidate, p: Parts, tier: VideoTier): VideoLabel {
+  const rest = withoutTitle(song.title, p.title);
+  if (/\b(cover|covered|tribute)\b/.test(rest)) return 'Cover';
+  if (LIVE.test(rest)) return 'Live';
+  if (!p.own && COVER.test(rest)) return 'Cover';
+  if (/\b(lyrics?|lyrical)\b/.test(rest)) return 'Lyric video';
+  if (tier === 'A') return 'Music video';
+  return c.videoType === 'ugc' && !p.own ? 'Fan upload' : 'Video';
+}
+
+/**
+ * Videos to offer when the song has no automatic one: first what ranked (see `rankVideoCandidates`), then looser ones it drops for their
+ * length or because they are another performance (live, cover, extended). The title gate still holds, and where the length says nothing a
+ * one-word title must also name the artist. Never used to pick a video automatically.
+ */
+export function suggestVideos(song: MatchSong, candidates: VideoCandidate[], limit = MAX_SUGGESTIONS): Suggestion[] {
+  const { ranked } = rankVideoCandidates(song, candidates);
+  const tierOf = new Map(ranked.map((r) => [r.id, r.tier]));
+  const words = toks(normalizeTitle(song.title)).length;
+  const minLength = song.durationSec && song.durationSec < MIN_SUGGEST_S ? song.durationSec - 8 : MIN_SUGGEST_S;
+  const rows = candidates
+    .filter((c) => c.id !== song.id && c.videoType !== 'song' && !(c.durationSec && (c.durationSec < minLength || c.durationSec > MAX_UNKNOWN_S)))
+    .map((c) => ({ c, p: scoreOne(song, c), tier: tierOf.get(c.id) }))
+    .filter(({ c, p, tier }) => {
+      if (p.t < TITLE_GATE || neverOffer(song.title, p.title)) return false;
+      if (tier && song.durationSec && c.durationSec) return true;
+      return words > 1 || p.art > 0 || p.ctx > 0 || artistOverlap(song, [...(c.channel?.name ?? '').split(', '), ...(c.artists ?? []).map((a) => a.name)]);
+    })
+    .sort((a, b) => (a.tier ? TIER_ORDER[a.tier] : 3) - (b.tier ? TIER_ORDER[b.tier] : 3) || b.p.s - a.p.s);
+  const out: Suggestion[] = [];
+  const seen: { title: string; dur?: number }[] = [];
+  for (const { c, p, tier = 'C' } of rows) {
+    // The same upload twice: the same title at the same length.
+    const title = compact(p.title);
+    if (seen.some((x) => x.title === title && Math.abs((x.dur ?? 0) - (c.durationSec ?? 0)) <= 2)) continue;
+    seen.push({ title, dur: c.durationSec });
+    out.push({ ...c, title: p.title, altTitles: undefined, score: p.s, tier, needsVerify: false, label: labelFor(song, c, p, tier) });
+    if (out.length >= limit) break;
+  }
+  return out;
 }

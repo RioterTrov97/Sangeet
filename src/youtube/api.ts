@@ -7,7 +7,7 @@ import 'event-target-polyfill';
 import 'react-native-url-polyfill/auto';
 import './cryptoPolyfill';
 import { authedFetch } from './authedFetch';
-import { Innertube, Parser, YTNodes } from 'youtubei.js/react-native';
+import { Innertube, Parser, YTMusic, YTNodes } from 'youtubei.js/react-native';
 
 import { isLocalId } from '../local/id';
 import { log, timed } from '../util/log';
@@ -518,6 +518,41 @@ function libraryItems(lib: any): MusicItem[] {
   return mapItems((lib?.contents ?? []).flatMap((c: any) => c.items ?? c.contents ?? []));
 }
 
+const LIBRARY_LISTS = ['gridRenderer', 'musicShelfRenderer'];
+/**
+ * youtubei.js refuses a whole library page when one of its sections is not a plain list ("Expected node of any type Grid, MusicShelf, got
+ * ItemSection"). Takes the lists out of their wrapper sections, drops the rest and returns the types dropped (the page may then lack items).
+ */
+export function flattenLibrarySections(node: any): string[] {
+  if (!node || typeof node !== 'object') return [];
+  const dropped: string[] = [];
+  const list = node.sectionListRenderer ?? node.sectionListContinuation;
+  if (Array.isArray(list?.contents)) {
+    list.contents = list.contents.flatMap((section: any) => {
+      const inner: any[] = section?.itemSectionRenderer ? (section.itemSectionRenderer.contents ?? []) : [section];
+      const lists = inner.filter((x) => LIBRARY_LISTS.some((k) => x?.[k]));
+      for (const x of inner) if (!lists.includes(x)) dropped.push(Object.keys(x ?? {})[0] ?? 'empty');
+      if (!inner.length) dropped.push('empty');
+      return lists;
+    });
+  }
+  for (const v of Object.values(node)) dropped.push(...flattenLibrarySections(v));
+  return dropped;
+}
+
+/** The account's library page; `dropped` collects what could not be read from it and from every page reached through it. */
+async function openLibrary(yt: Innertube, dropped: string[]): Promise<any> {
+  const actions: any = {
+    session: yt.session,
+    execute: async (endpoint: string, args: any) => {
+      const res: any = await yt.actions.execute(endpoint as never, args);
+      dropped.push(...flattenLibrarySections(res?.data));
+      return res;
+    },
+  };
+  return new YTMusic.Library(await actions.execute('/browse', { browseId: 'FEmusic_library_landing', client: 'YTMUSIC' }), actions);
+}
+
 /** A filtered library list with its continuations followed (up to `maxPages`); `complete` is false when pages remain or a continuation failed. */
 async function allLibraryItems(lib: any, maxPages = 10): Promise<{ items: MusicItem[]; complete: boolean }> {
   let items = libraryItems(lib);
@@ -556,19 +591,29 @@ export async function getYtLibrary(): Promise<YtLibrary> {
       }
       out.complete.liked = !page;
     });
-    const lib = await yt.music.getLibrary();
+    const dropped: string[] = [];
+    let lib: any;
+    await part('library', async () => void (lib = await openLibrary(yt, dropped)));
+    if (!lib) return out;
+    /** One filter of the library. Not complete when a section could not be read, so the sync never deletes from it. */
+    const filtered = async (name: string) => {
+      dropped.length = 0;
+      const r = await allLibraryItems(await lib.applyFilter(name));
+      if (dropped.length) log('api', `ytLibrary ${name}: could not read ${dropped.join(', ')}`);
+      return { items: r.items, complete: r.complete && !dropped.length };
+    };
     await part('playlists', async () => {
-      const r = await allLibraryItems(await lib.applyFilter('Playlists'));
+      const r = await filtered('Playlists');
       out.playlists = r.items.filter((x): x is Playlist => x.kind === 'playlist' && x.id !== 'LM' && x.id !== 'SE');
       out.complete.playlists = r.complete;
     });
     await part('albums', async () => {
-      const r = await allLibraryItems(await lib.applyFilter('Albums'));
+      const r = await filtered('Albums');
       out.albums = r.items.filter((x): x is Album => x.kind === 'album');
       out.complete.albums = r.complete;
     });
     await part('artists', async () => {
-      const r = await allLibraryItems(await lib.applyFilter('Artists'));
+      const r = await filtered('Artists');
       out.artists = r.items.filter((x): x is Artist => x.kind === 'artist');
       out.complete.artists = r.complete;
     });
@@ -580,7 +625,9 @@ export async function getYtLibrary(): Promise<YtLibrary> {
 export async function setYtLike(videoId: string, on: boolean): Promise<void> {
   await q(`like ${videoId}=${on}`, async () => {
     const yt = await getSession();
-    await (on ? yt.interact.like(videoId) : yt.interact.removeRating(videoId));
+    if (!yt.session.logged_in) throw new Error('not signed in');
+    // Not yt.interact.like(): youtubei.js 18.3 sends `target` as a plain string, which YouTube answers with 400 (it wants an object).
+    await yt.actions.execute(on ? '/like/like' : '/like/removelike', { target: { videoId }, client: 'YTMUSIC' });
   });
 }
 

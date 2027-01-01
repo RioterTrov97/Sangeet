@@ -10,7 +10,7 @@ describe('insets', () => {
   });
   it('reserves content offset for under and header', () => {
     expect(contentTop('under', 59)).toBe(59);
-    expect(contentTop('header', 59)).toBe(119);
+    expect(contentTop('header', 59)).toBe(115);
     expect(contentTop('safe', 59)).toBe(0);
     expect(contentTop('sheet', 59)).toBe(0);
   });

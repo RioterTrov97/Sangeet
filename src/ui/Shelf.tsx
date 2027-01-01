@@ -1,5 +1,5 @@
 import { FlashList } from '@shopify/flash-list';
-import type { ReactElement } from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -9,8 +9,9 @@ import { itemSheet } from './actions';
 import { CARD, SectionTitle, Card } from './Layout';
 import { openItem } from './nav';
 import { itemSubtitle, itemTitle } from './itemText';
+import { useArtistPicture } from './useArtistPicture';
 
-type TitleProps = { /** None: the row continues what is above it. */ title?: string; /** Optional link on the title row (e.g. See all). */ action?: string; onAction?: () => void };
+type TitleProps = { /** None: the row continues what is above it. */ title?: string; /** Optional link on the title row (e.g. See all). */ action?: string; onAction?: () => void; /** First on the page. */ first?: boolean };
 
 /** Title + a horizontal row of any cards. Hidden when there are none. */
 export function CardRow<T>({ items, keyOf, render, title, ...link }: TitleProps & { items: T[]; keyOf: (it: T) => string; render: (it: T) => ReactElement }) {
@@ -41,8 +42,8 @@ export function Shelf({ items, source = 'shelf', wide, large, ...title }: TitleP
       items={items}
       keyOf={(it) => `${it.kind}-${it.id}`}
       render={(item) => (
-        <Card
-          art={item.artwork}
+        <ItemCard
+          item={item}
           size={size}
           round={item.kind === 'artist'}
           wide={wide}
@@ -54,6 +55,12 @@ export function Shelf({ items, source = 'shelf', wide, large, ...title }: TitleP
       )}
     />
   );
+}
+
+/** An artist shows the picture from their page when it is known. */
+function ItemCard({ item, ...card }: { item: MusicItem } & Omit<ComponentProps<typeof Card>, 'art'>) {
+  const picture = useArtistPicture(item.kind === 'artist' ? item.id : undefined);
+  return <Card art={picture ?? item.artwork} {...card} />;
 }
 
 const Gap = () => <View style={styles.gap} />;

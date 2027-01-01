@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { Icon } from '../Icon';
 import { Pressable, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
@@ -13,6 +12,8 @@ import { EMPTY_TONES, withAlpha } from '../emptyTones';
 import { playSong } from '../playSong';
 import { TrackRow } from '../TrackRow';
 import { ON_THIS_DEVICE } from '../../local/wording';
+import { SectionTitle } from '../Layout';
+import { go } from '../nav';
 
 /** Offline Home rows: a hero card, then short lists of downloaded and automatically saved songs. */
 export type OfflineRow =
@@ -44,16 +45,8 @@ export const isOfflineRow = (r: { type: string }): r is OfflineRow => r.type.sta
 export function OfflineRowView({ row }: { row: OfflineRow }) {
   if (row.type === 'offlineHero') return <OfflineHero count={row.count} />;
   if (row.type === 'offlineHead') {
-    return (
-      <View style={styles.head}>
-        <Text style={styles.headTitle}>{row.title}</Text>
-        {row.more ? (
-          <Pressable onPress={() => router.push((row.title === DEVICE_TITLE ? '/on-device' : '/downloads') as never)} hitSlop={8} accessibilityRole="button" accessibilityLabel={`See all ${row.count} ${row.title.toLowerCase()} songs`}>
-            <Text style={styles.seeAll}>See all</Text>
-          </Pressable>
-        ) : null}
-      </View>
-    );
+    const seeAll = () => go((row.title === DEVICE_TITLE ? '/on-device' : '/downloads') as never);
+    return <SectionTitle title={row.title} {...(row.more ? { action: 'See all', onAction: seeAll } : undefined)} />;
   }
   const i = Math.max(0, row.list.findIndex((t) => t.id === row.track.id));
   return <TrackRow track={row.track} onPress={() => playSong(row.list, i, { source: 'downloads' })} />;
@@ -83,7 +76,7 @@ function OfflineHero({ count }: { count: number }) {
             <Text style={styles.primaryText}>Shuffle offline songs</Text>
           </Pressable>
         ) : null}
-        <Pressable style={({ pressed }) => [styles.secondary, pressed && styles.pressed]} onPress={() => router.push('/downloads' as never)} accessibilityRole="button" accessibilityLabel="Open downloads">
+        <Pressable style={({ pressed }) => [styles.secondary, pressed && styles.pressed]} onPress={() => go('/downloads' as never)} accessibilityRole="button" accessibilityLabel="Open downloads">
           <Icon name="arrow.down.circle" size={15} tintColor="#fff" />
           <Text style={styles.secondaryText}>Downloads</Text>
         </Pressable>
@@ -94,7 +87,7 @@ function OfflineHero({ count }: { count: number }) {
 
 const styles = StyleSheet.create((theme) => ({
   // marginTop: the gap other tabs leave under their chip bar (bar 60 - padding 12 - chip 36, centred: 18), so the card sits as content does there.
-  hero: { marginTop: 18, marginHorizontal: theme.spacing.lg, marginBottom: theme.spacing.lg, padding: theme.spacing.lg, borderRadius: theme.radii.lg, borderWidth: 1, gap: theme.spacing.lg },
+  hero: { marginTop: 18, marginHorizontal: theme.spacing.lg, padding: theme.spacing.lg, borderRadius: theme.radii.lg, borderWidth: 1, gap: theme.spacing.lg },
   heroTop: { flexDirection: 'row', gap: theme.spacing.md, alignItems: 'flex-start' },
   icon: { width: 44, height: 44, borderRadius: 22, alignItems: 'center', justifyContent: 'center' },
   heroText: { flex: 1, gap: 2 },
@@ -106,7 +99,4 @@ const styles = StyleSheet.create((theme) => ({
   secondary: { flexDirection: 'row', alignItems: 'center', gap: 6, height: 40, paddingHorizontal: theme.spacing.lg, borderRadius: theme.radii.full, borderWidth: 1, borderColor: 'rgba(255,255,255,0.28)' },
   secondaryText: { color: theme.colors.text, ...theme.typography.body, fontFamily: theme.typography.heading.fontFamily },
   pressed: { opacity: 0.7 },
-  head: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xl, paddingBottom: theme.spacing.md },
-  headTitle: { color: theme.colors.text, ...theme.typography.title },
-  seeAll: { color: theme.colors.textSecondary, ...theme.typography.body },
 }));

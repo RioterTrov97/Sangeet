@@ -19,11 +19,6 @@ export function useCanInstallRefresh(): void {
 export const updatesAvailable = (): boolean => updaterAvailable();
 
 /** Settings > Updates: version, check now, install, auto-install. Same policy as the TV: never interrupts playback. */
-export function UpdatesNote() {
-  const u = useUpdate();
-  return <Text style={styles.note}>{u.release ? `v${u.release.version} available` : 'Up to date'}</Text>;
-}
-
 export function UpdatesSection() {
   const { theme } = useUnistyles();
   const u = useUpdate();
@@ -69,7 +64,6 @@ export function UpdatesSection() {
 const styles = StyleSheet.create((theme) => ({
   wrap: { paddingHorizontal: theme.spacing.lg, gap: theme.spacing.sm },
   body: { color: theme.colors.textSecondary, ...theme.typography.body },
-  note: { color: theme.colors.textTertiary, ...theme.typography.body },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm },
   btn: { alignSelf: 'flex-start', paddingHorizontal: theme.spacing.xl, paddingVertical: theme.spacing.md, borderRadius: theme.radii.full, backgroundColor: theme.colors.surfaceElevated },
   btnOn: { backgroundColor: theme.colors.accent },

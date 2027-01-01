@@ -1,5 +1,4 @@
 import type { SFSymbol } from 'expo-symbols';
-import { router } from 'expo-router';
 import { View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -11,20 +10,21 @@ import { itemSubtitle } from '../itemText';
 import { CARD, Card } from '../Layout';
 import { LikedTile } from '../LikedTile';
 import { MixTile } from '../mixes/MixTile';
-import { openItem } from '../nav';
+import { go, openItem } from '../nav';
 import { PlaylistCover } from '../PlaylistCover';
 import { playSong } from '../playSong';
 import { CardRow } from '../Shelf';
+import { useArtistPicture } from '../useArtistPicture';
 import { placeKey, type Place } from './usePlaces';
 
-export const openMix = (id: string) => router.push({ pathname: '/mixes/[id]', params: { id } } as never);
+export const openMix = (id: string) => go({ pathname: '/mixes/[id]', params: { id } } as never);
 
 function open(e: Place['entry'], source: string): void {
   switch (e.kind) {
-    case 'liked': return router.push('/liked');
-    case 'downloads': return router.push('/downloads');
-    case 'device': return router.push('/on-device');
-    case 'local': return router.push({ pathname: '/local/[id]', params: { id: e.pl.id } });
+    case 'liked': return go('/liked');
+    case 'downloads': return go('/downloads');
+    case 'device': return go('/on-device');
+    case 'local': return go({ pathname: '/local/[id]', params: { id: e.pl.id } });
     case 'mix': return openMix(e.id);
     case 'track': return playSong([e], 0, { source });
     default: return openItem(e);
@@ -42,6 +42,7 @@ function IconTile({ name }: { name: SFSymbol }) {
 
 function PlaceCard({ place: { entry: e, covers, sub, open: openOwn }, source }: { place: Place; source: string }) {
   const liked = useLibraryStore((s) => (e.kind === 'liked' ? s.liked.length : 0));
+  const picture = useArtistPicture(e.kind === 'artist' ? e.id : undefined);
   const size = CARD.cover;
   const cover =
     e.kind === 'liked' ? <LikedTile size={size} count={liked} />
@@ -52,7 +53,7 @@ function PlaceCard({ place: { entry: e, covers, sub, open: openOwn }, source }: 
     : covers?.length ? <PlaylistCover art={covers} size={size} />
     : undefined;
   const caption = sub ?? (e.kind === 'liked' ? songCount(liked) : e.kind === 'local' ? songCount(e.pl.count) : e.kind === 'downloads' || e.kind === 'device' || e.kind === 'mix' ? undefined : itemSubtitle(e));
-  return <Card art={'artwork' in e ? e.artwork : []} cover={cover} round={e.kind === 'artist'} title={e.kind === 'mix' ? e.title : entryTitle(e)} subtitle={caption} onPress={openOwn ?? (() => open(e, source))} onLongPress={e.kind === 'mix' ? undefined : () => entrySheet(e)} />;
+  return <Card art={picture ?? ('artwork' in e ? e.artwork : [])} cover={cover} round={e.kind === 'artist'} title={e.kind === 'mix' ? e.title : entryTitle(e)} subtitle={caption} onPress={openOwn ?? (() => open(e, source))} onLongPress={e.kind === 'mix' ? undefined : () => entrySheet(e)} />;
 }
 
 /** A shelf of places to play from: albums, playlists (also local ones), and the built-in Library tiles. */

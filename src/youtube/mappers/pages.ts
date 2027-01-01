@@ -1,5 +1,5 @@
 import type { Album, AlbumPage, Artist, ArtistPage, MusicItem, Page, PlaylistPage, Shelf, Track } from '../models';
-import { artistsFromRuns, artworkOf, browseId, pageType, textOf, type YtNode } from './common';
+import { artistsFromRuns, artworkOf, browseId, pageType, textOf, videoTypeOf, type YtNode } from './common';
 import { mapItem, mapItems, mapPanelVideo, mapResponsiveTrack } from './items';
 
 const GROUP_TITLES: Record<MusicItem['kind'], string> = {
@@ -19,7 +19,14 @@ function mapCard(card: YtNode): MusicItem | undefined {
   if (type === 'MUSIC_PAGE_TYPE_ALBUM' && browseId(ep))
     return { kind: 'album', id: browseId(ep)!, title, artists: artistsFromRuns(card.subtitle?.runs), artwork: base.artwork };
   const videoId = ep?.payload?.videoId;
-  if (videoId) return { kind: 'track', id: videoId, title, artists: artistsFromRuns(card.subtitle?.runs), artwork: base.artwork };
+  if (videoId) {
+    const videoType = videoTypeOf(ep);
+    // "Video • Coldplay • 752M views • 4:54": the length lets the video matcher compare, the type says when this is the video itself.
+    const length = /(?:^|\s)((?:\d+:)?\d{1,2}:\d{2})\s*$/.exec(subtitle)?.[1];
+    const durationSec = length?.split(':').reduce((sec, part) => sec * 60 + Number(part), 0);
+    const isVideo = videoType === 'official' || videoType === 'ugc' || undefined;
+    return { kind: 'track', id: videoId, title, artists: artistsFromRuns(card.subtitle?.runs), artwork: base.artwork, durationSec, isVideo, videoType };
+  }
   return undefined;
 }
 

@@ -28,6 +28,12 @@ export const ytmusic: LyricsProvider = {
   getLyrics: (track) => (isLocalId(track.id) ? Promise.resolve(null) : apiHigh(() => fetchYt(track.id))), // it looks the song up by its YouTube id
 };
 
+/** youtubei.js throws for a song that simply has no lyrics: no lyrics tab, or a tab that only says so (the error then carries the song's id). */
+export function saysNone(e: unknown, id: string): boolean {
+  const err = e as { message?: string; info?: unknown } | undefined;
+  return err?.info === id || err?.message === 'Could not find target tab.';
+}
+
 async function fetchYt(id: string) {
   const yt: any = await getSession();
   try {
@@ -36,7 +42,10 @@ async function fetchYt(id: string) {
   } catch (e) {
     log('lyrics', `no timed lyrics for ${id}: ${e instanceof Error ? e.message : e}`); // then plain text
   }
-  const res: any = await yt.music.getLyrics(id);
+  const res: any = await yt.music.getLyrics(id).catch((e: unknown) => {
+    if (saysNone(e, id)) return null;
+    throw e;
+  });
   if (!res) return null;
   const plain = res.description?.toString?.() ?? res.description?.text ?? '';
   return plain.trim() ? { plain: plain.trim() } : null;

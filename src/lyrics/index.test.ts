@@ -1,4 +1,5 @@
-import { FOUND_TTL, MISS_TTL, getLyrics, type Deps } from './index';
+import { FOUND_TTL, MISS_TTL, getLyrics, lookupLyrics, type Deps } from './index';
+import { saysNone } from './providers/ytmusic';
 import { mergeSources } from './settings';
 import { pickMatch } from './providers/lrclib';
 import type { Track } from '../youtube/models';
@@ -112,6 +113,36 @@ describe('cache', () => {
     await getLyrics(track('7'), f);
     await getLyrics(track('7'), f);
     expect(c3).toHaveLength(2);
+  });
+});
+
+describe('no lyrics or not known', () => {
+  const look = (list: LyricsProvider[], id: string, sources?: Parameters<typeof deps>[1]) => {
+    const d = deps(list, sources);
+    return lookupLyrics(track(id), d).then((r) => ({ status: r.status, cached: d.store.size }));
+  };
+  it('is none only when every source answered', async () => {
+    expect(await look([provider('lrclib', null, []), provider('ytmusic', null, [])], 'n1')).toEqual({ status: 'none', cached: 1 });
+    expect(await look([provider('lrclib', new Error('x'), []), provider('ytmusic', null, [])], 'n2')).toEqual({ status: 'failed', cached: 0 });
+    expect(await look([provider('lrclib', new Error('x'), []), provider('ytmusic', { plain: 'x' }, [])], 'n3')).toEqual({ status: 'ready', cached: 1 });
+  });
+  it('is failed when a source takes too long', async () => {
+    const d = { ...deps([{ id: 'lrclib', label: 'L', getLyrics: () => new Promise(() => {}) }]), providerTimeoutMs: 5 };
+    expect((await lookupLyrics(track('n4'), d)).status).toBe('failed');
+  });
+  it('is none, and not remembered, with every source switched off', async () => {
+    expect(await look([provider('lrclib', { synced }, [])], 'n5', [{ id: 'lrclib', enabled: false }])).toEqual({ status: 'none', cached: 0 });
+  });
+  it('keeps old lyrics when a fresh lookup fails', async () => {
+    const d = deps([provider('lrclib', new Error('x'), [])], undefined, () => FOUND_TTL * 2);
+    d.store.set('lyrics.v1.n6', { at: 0, data: { plain: 'old', source: 'L', providerId: 'lrclib' } });
+    expect(await lookupLyrics(track('n6'), d)).toMatchObject({ status: 'ready', lyrics: { plain: 'old' } });
+  });
+  it("takes YouTube Music's \"not available\" errors as none, and others as failures", () => {
+    expect(saysNone(Object.assign(new Error('Lyrics not available'), { info: 'abc' }), 'abc')).toBe(true);
+    expect(saysNone(new Error('Could not find target tab.'), 'abc')).toBe(true);
+    expect(saysNone(new Error('Network request failed'), 'abc')).toBe(false);
+    expect(saysNone(undefined, 'abc')).toBe(false);
   });
 });
 

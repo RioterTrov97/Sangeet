@@ -3,7 +3,7 @@ jest.mock('../util/storage', () => ({ getJson: () => undefined, setJson: () => {
 jest.mock('../youtube/api', () => ({ getVideoCounterpart: jest.fn(), getVideoMeta: jest.fn(), hasAuthCookieSet: () => false, searchWebVideos: jest.fn(), searchYtmVideos: jest.fn() }));
 jest.mock('./offsets', () => ({ noteVideoDuration: jest.fn() }));
 
-import { formatViews, pickerRows, TIER_BADGE, videoThumb } from './picker';
+import { formatViews, pickerRows, TIER_BADGE, videoThumb, withSuggestions } from './picker';
 
 const c = (id: string, tier: 'A' | 'B' | 'C', extra = {}) => ({ id, title: `t ${id}`, tier, score: 0.7, ch: 'Chan', dur: 215, views: 1_250_000, ...extra });
 
@@ -27,5 +27,9 @@ describe('picker rows', () => {
     expect(rows[0]).toMatchObject({ id: 'zzz', current: true });
     expect(rows).toHaveLength(2);
     expect(pickerRows([], null)).toEqual([]);
+  });
+  it('the sheet lists the looser videos after the ranked ones, by their own label and once each', () => {
+    const rows = withSuggestions(pickerRows([c('a', 'C')], null), [c('a', 'C', { label: 'Fan upload' }), c('l', 'C', { label: 'Live' })], 'l');
+    expect(rows.map((r) => [r.id, r.badge, r.current])).toEqual([['a', 'Fan upload', false], ['l', 'Live', true]]);
   });
 });

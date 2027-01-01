@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
 import { Icon } from './Icon';
 import { Alert, Share } from 'react-native';
@@ -7,6 +6,7 @@ import { isSignedIn, syncYtLibrary, useAuth } from '../auth/store';
 import { addableYtPlaylists } from '../library/ytPlaylists';
 import { removeAutoCached, isAutoCached, autoCachedTracks } from '../downloads/autoCache';
 import { downloadedCollections, downloadTracks, getDownloadRow, removeDownload, retryDownload, downloadedTracks, type GroupInfo } from '../downloads/manager';
+import { artistPicture } from '../library/artistPictures';
 import { togglePin, isPinned } from '../library/pins';
 import { deleteLocalSong, isLocalId, localTracks } from '../local';
 import { importSongsFromFiles } from '../local/import';
@@ -30,14 +30,15 @@ import { addToQueue, playNext, playTracks } from '../player';
 import { playerState } from '../player/store';
 import { knownVideoId } from '../video/counterpart';
 import { watchVideo } from '../video/controller';
-import { isPlayerOpen } from './playerOpen';
 import { showNotice } from '../util/notice';
 import { addToYtPlaylist, createYtPlaylist, getAlbum, getArtist, getPlaylist } from '../youtube/api';
 import { queryClient } from '../youtube/queryClient';
 import type { Artwork, MusicItem, Track } from '../youtube/models';
 import { itemSubtitle, itemTitle } from './itemText';
 import { removeCollectionDownload } from './removeCollectionDownload';
-import { openAlbum, openArtist } from './nav';
+import { go, openAlbum, openArtist, openPlayer } from './nav';
+import { openPlaying } from './opening';
+import { playSong } from './playSong';
 import { confirmAction, openActionSheet, type SheetAction, type SheetHeader, type SheetPage } from './sheet';
 import { DEVICE, FILES_NOTE, FROM_FILES, ON_THIS_DEVICE } from '../local/wording';
 
@@ -86,6 +87,15 @@ async function withTracks(e: Entry, run: (tracks: Track[]) => void | Promise<voi
 
 export const playEntry = (e: Entry, shuffle = false) =>
   withTracks(e, (tracks) => playTracks(tracks, 0, { source: entrySource(e), sourceName: entryTitle(e), shuffle }));
+/**
+ * A tap on a card, or on the play button of a card or row, that plays `e`: the full player opens at once under the card's name
+ * and loads the songs there. Lists kept on this phone need no loading, so their first song shows (or a notice when empty).
+ */
+export function openEntryPlaying(e: Entry, title = entryTitle(e), subtitle = 'Loading…'): void {
+  const opts = { source: entrySource(e), sourceName: title };
+  if ('artwork' in e) openPlaying({ title, subtitle, art: e.artwork }, async () => ({ tracks: await loadTracks(e), opts }));
+  else void withTracks(e, (tracks) => playSong(tracks, 0, opts));
+}
 const queueEntry = (e: Entry, next: boolean) =>
   withTracks(e, async (tracks) => {
     if (!playerState().queue.length) return playTracks(tracks, 0, { source: entrySource(e), sourceName: entryTitle(e) });
@@ -143,7 +153,7 @@ export function entryHeader(e: Entry): SheetHeader {
     case 'downloads': return { title: 'Downloads', subtitle: 'Songs saved on this device', tile: gradientTile('arrow.down.circle.fill', ['#1f6f43', '#1ED760']) };
     case 'device': return { title: ON_THIS_DEVICE, subtitle: `${localTracks().length} ${FROM_FILES}`, tile: gradientTile('iphone', ['#33415C', '#7D8CC4']) };
     case 'local': return { title: e.pl.name, subtitle: `Playlist • ${e.pl.count} song${e.pl.count === 1 ? '' : 's'}`, art: e.pl.art[0] as Artwork[] | undefined };
-    default: return { title: itemTitle(e), subtitle: itemSubtitle(e), art: e.artwork, round: e.kind === 'artist' };
+    default: return { title: itemTitle(e), subtitle: itemSubtitle(e), art: (e.kind === 'artist' && artistPicture(e.id)) || e.artwork, round: e.kind === 'artist' };
   }
 }
 
@@ -249,7 +259,7 @@ export function trackActions(track: Track): SheetAction[] {
     { id: 'queue', label: 'Add to queue', icon: 'text.badge.plus', onPress: () => void addToQueue(track) },
     ...(knownVideoId(track) ? [{ id: 'watch', label: 'Watch video', icon: 'play.rectangle.fill' as const, onPress: () => {
       void watchVideo(track);
-      if (!isPlayerOpen()) router.push('/player');
+      openPlayer();
     } }] : []),
     ...download,
     ...(album?.id ? [{ id: 'album', label: 'View album', icon: 'square.stack' as const, onPress: () => openAlbum(album.id) }] : []),
@@ -272,7 +282,7 @@ export function trackActions(track: Track): SheetAction[] {
         ]
       : [
           { id: 'radio', label: 'Song radio', icon: 'dot.radiowaves.left.and.right' as const, onPress: () => void playTracks([track], 0, { source: `radio:${track.id}`, sourceName: `${track.title} radio` }) },
-          { id: 'share', label: 'Share', icon: 'square.and.arrow.up' as const, onPress: () => share(track) },
+          { id: 'share', label: 'Share', icon: 'square.and.arrow.up' as const, afterGone: true, onPress: () => share(track) },
         ]),
   ];
 }
@@ -302,7 +312,7 @@ export function entryActions(e: Entry, opts: { library?: boolean } = {}): SheetA
         { id: 'radio', label: 'Play radio', icon: 'dot.radiowaves.left.and.right', onPress: () => void playEntry(e) },
         { id: 'follow', label: following ? 'Unfollow' : 'Follow', icon: following ? 'person.badge.minus' : 'person.badge.plus', onPress: () => void toggleFollow(e) },
         ...pin,
-        { id: 'share', label: 'Share', icon: 'square.and.arrow.up', onPress: () => share(e) },
+        { id: 'share', label: 'Share', icon: 'square.and.arrow.up', afterGone: true, onPress: () => share(e) },
       ];
     }
     case 'album':
@@ -317,7 +327,7 @@ export function entryActions(e: Entry, opts: { library?: boolean } = {}): SheetA
         ...dl,
         { id: 'addpl', label: 'Add to playlist', icon: 'music.note.list', sub: addToPlaylistPage(() => loadTracks(e), entryTitle(e)) },
         ...pin,
-        { id: 'share', label: 'Share', icon: 'square.and.arrow.up', onPress: () => share(e) },
+        { id: 'share', label: 'Share', icon: 'square.and.arrow.up', afterGone: true, onPress: () => share(e) },
       ];
     }
     case 'local': {
@@ -327,11 +337,11 @@ export function entryActions(e: Entry, opts: { library?: boolean } = {}): SheetA
         play,
         shuffle,
         { id: 'rename', label: 'Rename', icon: 'pencil', onPress: () => Alert.prompt('Rename playlist', undefined, (n) => n?.trim() && renameLocalPlaylist(pl.id, n), 'plain-text', pl.name) },
-        { id: 'add', label: 'Add songs', icon: 'plus', onPress: () => router.push('/(tabs)/search' as never) },
+        { id: 'add', label: 'Add songs', icon: 'plus', onPress: () => go('/(tabs)/search' as never) },
         { id: 'sort', label: 'Sort tracks', icon: 'arrow.up.arrow.down', sub: { title: 'Sort tracks', actions: [{ id: 'st', label: 'By title', icon: 'textformat', onPress: sortBy('title') }, { id: 'sa', label: 'By artist', icon: 'person', onPress: sortBy('artist') }] } },
         ...dl,
         ...pin,
-        { id: 'share', label: 'Share as text', icon: 'square.and.arrow.up', onPress: () => share(e) },
+        { id: 'share', label: 'Share as text', icon: 'square.and.arrow.up', afterGone: true, onPress: () => share(e) },
         confirmAction({ id: 'delete', label: 'Delete', icon: 'trash', title: `Delete "${pl.name}"?`, text: 'The songs stay in your library; only this playlist is removed.', confirmLabel: 'Delete playlist', onConfirm: () => deleteLocalPlaylist(pl.id) }),
       ];
     }

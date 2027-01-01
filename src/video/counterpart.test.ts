@@ -20,7 +20,7 @@ jest.mock('../youtube/api', () => ({
 
 import * as api from '../youtube/api';
 import type { Track } from '../youtube/models';
-import { _reloadForTests, canChooseVideo, chooseVideo, getVideoCandidates, knownVideoId, loadEntries, markVideoUnplayable, MAX_VERIFY, MISS_TTL_MS, PARTIAL_RETRY_MS, recheckVideo, resolveVideoId, runChain, useCounterparts, type ChainDeps } from './counterpart';
+import { _reloadForTests, canChooseVideo, chooseVideo, chosenVideo, dropUnplayableChoice, forgetFailedLookup, getVideoCandidates, knownSuggestions, knownVideoId, loadSuggestions, loadEntries, markVideoUnplayable, MAX_VERIFY, MISS_TTL_MS, PARTIAL_RETRY_MS, recheckVideo, resolveVideoId, runChain, useCounterparts, videoLookupDue, videoLookupFailed, type ChainDeps } from './counterpart';
 import { MATCHER_VERSION, type VideoCandidate } from './match';
 import { allowLyric, setAllowLyric } from './settings';
 
@@ -125,11 +125,14 @@ describe('partial failures', () => {
     expect(await resolveVideoId(song)).toBeNull();
     expect(JSON.parse(mockMem.get('video.counterparts.v4') ?? '{}')['song1']).toBeUndefined();
     const calls = (api.searchYtmVideos as jest.Mock).mock.calls.length;
+    expect(videoLookupDue('song1')).toBe(false);
     expect(await resolveVideoId(song)).toBeNull();
     expect((api.searchYtmVideos as jest.Mock).mock.calls.length).toBe(calls); // within 10 min: not asked again
     jest.useFakeTimers().setSystemTime(Date.now() + PARTIAL_RETRY_MS + 1000);
+    expect(videoLookupDue('song1')).toBe(true); // so an open player asks again instead of hiding Video until a restart
     (api.searchYtmVideos as jest.Mock).mockResolvedValue([MV]);
     expect(await resolveVideoId(song)).toBe('mvOfficial');
+    expect(videoLookupDue('song1')).toBe(false);
     jest.useRealTimers();
   });
 
@@ -219,5 +222,71 @@ describe('lyric setting', () => {
     setAllowLyric(false);
     expect(useCounterparts.getState().map.song1).toBeUndefined();
     expect(await resolveVideoId(song)).toBeNull();
+  });
+});
+
+describe('suggestions', () => {
+  const LIVE = webCand('live1', 'Blue Moon (Live at the Pier)', 'Nova', 50_000, 302);
+  const COVER = webCand('cov1', 'Blue Moon cover by Mina', 'Mina', 9_000, 190, false);
+  const noMusicVideo = () => {
+    (api.searchYtmVideos as jest.Mock).mockResolvedValue([]);
+    (api.searchWebVideos as jest.Mock).mockResolvedValue([LIVE, COVER]);
+  };
+
+  it('a miss keeps them with the song, without making one the video', async () => {
+    noMusicVideo();
+    expect(await resolveVideoId(song)).toBeNull();
+    expect(knownSuggestions('song1')!.map((c) => [c.id, c.label])).toEqual([['live1', 'Live'], ['cov1', 'Cover']]);
+    _reloadForTests();
+    expect(knownSuggestions('song1')).toHaveLength(2);
+  });
+
+  it('an older cached miss without them fills in when asked, once', async () => {
+    noMusicVideo();
+    mockMem.set('video.counterparts.v4', JSON.stringify({ song1: { id: null, at: Date.now(), v: MATCHER_VERSION, cands: [] } }));
+    _reloadForTests();
+    expect(knownSuggestions('song1')).toBeUndefined();
+    await loadSuggestions(song);
+    expect(knownSuggestions('song1')).toHaveLength(2);
+    const calls = (api.searchWebVideos as jest.Mock).mock.calls.length;
+    await loadSuggestions(song);
+    expect((api.searchWebVideos as jest.Mock).mock.calls.length).toBe(calls);
+  });
+
+  it('a chosen one stays named after its list is gone, and a broken one is forgotten and not offered again', async () => {
+    noMusicVideo();
+    await resolveVideoId(song);
+    chooseVideo('song1', 'live1');
+    expect(knownVideoId(song)).toBe('live1');
+    mockMem.delete('video.counterparts.v4');
+    _reloadForTests();
+    expect(chosenVideo('song1')).toMatchObject({ id: 'live1', label: 'Live', ch: 'Nova', dur: 302 });
+    expect(knownSuggestions('song1')!.map((c) => c.id)).toEqual(['live1']);
+    await loadSuggestions(song);
+    dropUnplayableChoice('song1', 'live1');
+    expect(knownVideoId(song)).toBeNull();
+    expect(chosenVideo('song1')).toBeUndefined();
+    expect(knownSuggestions('song1')!.map((c) => c.id)).toEqual(['cov1']);
+  });
+
+  it('"No video" keeps the suggestions on offer', async () => {
+    noMusicVideo();
+    await resolveVideoId(song);
+    chooseVideo('song1', 'none');
+    expect(knownSuggestions('song1')).toHaveLength(2);
+    expect(chosenVideo('song1')).toBeUndefined();
+  });
+
+  it('a lookup that failed part way is known as failed, and can be asked again at once', async () => {
+    (api.searchYtmVideos as jest.Mock).mockRejectedValue(new Error('offline'));
+    (api.searchWebVideos as jest.Mock).mockResolvedValue([]);
+    expect(await resolveVideoId(song)).toBeNull();
+    expect(videoLookupFailed('song1')).toBe(true);
+    expect(knownSuggestions('song1')).toBeUndefined();
+    noMusicVideo();
+    forgetFailedLookup('song1');
+    await resolveVideoId(song);
+    expect(videoLookupFailed('song1')).toBe(false);
+    expect(knownSuggestions('song1')).toHaveLength(2);
   });
 });

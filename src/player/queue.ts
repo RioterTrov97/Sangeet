@@ -4,7 +4,7 @@ import { maybeReportPlayback } from '../auth/store';
 import { autoArtworkUrl, autoCachedTracks, isAvailableOffline, setAutoCacheProtect } from '../downloads/autoCache';
 import { downloadedTracks, localArtworkUrl, localAudioUrl, markPlayed } from '../downloads/manager';
 import { isOffline, onNetChange } from '../downloads/net';
-import { offlineFailurePlan, offlineSongs, offlineTopUp } from '../downloads/offline';
+import { nextPlayable, offlineFailurePlan, offlineSongs, offlineTopUp } from '../downloads/offline';
 import { isLocalId, localSongArt, localSongUrl, localTracks } from '../local';
 import { androidAutoOn } from '../androidauto/flag';
 import { log, logWarn } from '../util/log';
@@ -17,7 +17,7 @@ import { pickArtwork } from '../youtube/mappers/common';
 import { startAudioEvents } from './audioEvents';
 import { recordPlayed } from './history';
 import { FailureGuard } from './failureGuard';
-import { MIN_STARTED_S, RecoverGuard, StartRetry } from './recover';
+import { MIN_STARTED_S, RecoverGuard, retryIndex, StartRetry } from './recover';
 import { intent } from './intent';
 import { whenStartupReady } from '../util/startup';
 import { ensureProxyAlive, prefetch, refreshStream, setPrefetchFilter, startProxy, trackUrl } from './proxy';
@@ -114,6 +114,8 @@ export function ensurePlayerReady(): Promise<void> {
           carPlay: [
             { id: 'shuffle', type: 'image', icon: 'shuffle', activeIcon: 'shuffle.circle.fill' },
             { id: 'repeat', type: 'image', icon: 'repeat', activeIcon: 'repeat.circle.fill' },
+            // Opens the lyrics screen (src/carplay/lyrics.ts).
+            { id: 'lyrics', type: 'image', icon: 'quote.bubble' },
           ],
         },
       },
@@ -459,6 +461,16 @@ export function onNativeTrackChanged(id: string): void {
     }
     return;
   }
+  if (isOffline() && !videoFlag.active) {
+    const { queue, index, source } = playerState();
+    const to = queue.findIndex((t) => t.id === id);
+    const next = to < 0 ? -1 : nextPlayable({ queue, from: index, to, savedQueue: source === 'downloads', available: isAvailableOffline });
+    if (next >= 0) {
+      log('queue', `offline: ${id} is no longer saved, going on with ${queue[next].id}`);
+      void skipToIndex(next);
+      return;
+    }
+  }
   const known = playerState().queue.find((t) => t.id === id);
   if (known) recordPlayed(known, playerState().source);
   markPlayed(id);
@@ -706,6 +718,12 @@ export function restoreQueue(): Promise<boolean> {
   return restoring;
 }
 
+/** The song `resumePlayback` would start while no queue is loaded (the last session played nothing, so launch started clean). */
+export function savedTrack(): Track | undefined {
+  const p = getJson<Persisted>(KEY);
+  return p?.queue?.[Math.min(p.index, p.queue.length - 1)];
+}
+
 /** CarPlay "Resume": plays the restored (or still-restoring) queue. */
 /** The native playlist the queue plays from (Android Auto compares it with the playlist the car started). */
 export const currentPlaylistId = (): string | undefined => playlistId;
@@ -820,13 +838,15 @@ export function onPlaybackFailed(): void {
   if (cur && plan) {
     logWarn('queue', `recover ${cur.id} at ${plan.positionSec.toFixed(0)}s attempt ${plan.attempt}`);
     intent.request();
-    const idx = s.index;
     setTimeout(() => {
-      const now = playerState();
-      if (now.queue[idx]?.id !== cur.id) return; // the user moved on meanwhile
+      if (retryIndex(playerState(), cur.id) < 0) return; // the user moved on meanwhile
       void refreshStream(cur.id) // a no-op for a local song: its file needs no new URL
         .catch(() => {})
-        .then(() => playTracksLocal(now.queue, idx, { source: now.source, sourceName: now.sourceName, startAt: plan.positionSec }));
+        .then(() => {
+          const now = playerState();
+          const at = retryIndex(now, cur.id);
+          if (at >= 0) return playTracksLocal(now.queue, at, { source: now.source, sourceName: now.sourceName, startAt: plan.positionSec });
+        });
     }, plan.delayMs);
     return;
   }
@@ -842,13 +862,15 @@ export function onPlaybackFailed(): void {
     intent.request();
     const token = intent.token();
     setPlayerState({ status: 'buffering' });
-    const idx = s.index;
     setTimeout(() => {
-      const now = playerState();
-      if (now.queue[idx]?.id !== cur.id || intent.cancelledSince(token)) return; // the user moved on or paused meanwhile
+      if (retryIndex(playerState(), cur.id) < 0 || intent.cancelledSince(token)) return; // the user moved on or paused meanwhile
       void refreshStream(cur.id)
         .catch(() => {})
-        .then(() => playTracksLocal(now.queue, idx, { source: now.source, sourceName: now.sourceName, reload: true }));
+        .then(() => {
+          const now = playerState();
+          const at = retryIndex(now, cur.id);
+          if (at >= 0) return playTracksLocal(now.queue, at, { source: now.source, sourceName: now.sourceName, reload: true });
+        });
     }, wait);
     return;
   }

@@ -84,6 +84,459 @@ index aebc7ae..76a641f 100644
              override fun onAddMediaItems(
                  mediaSession: MediaSession,
                  controller: MediaSession.ControllerInfo,
+diff --git a/node_modules/react-native-nitro-player/ios/carplay/CarPlayImageLoader.swift b/node_modules/react-native-nitro-player/ios/carplay/CarPlayImageLoader.swift
+index 390f9f6..b43817b 100644
+--- a/node_modules/react-native-nitro-player/ios/carplay/CarPlayImageLoader.swift
++++ b/node_modules/react-native-nitro-player/ios/carplay/CarPlayImageLoader.swift
+@@ -10,6 +10,10 @@ import UIKit
+ final class CarPlayImageLoader {
+   private let cache = NSCache<NSString, UIImage>()
+   private var waiting: [String: [(UIImage?) -> Void]] = [:]
++  private static let drawnBounds = NSCache<UIImage, NSValue>()
++  private static let greyPlate = UIColor(white: 0.36, alpha: 1)
++  /// Plate of the symbols the app asked for (not of placeholders); nil is grey. Main thread only.
++  static var plateColor: UIColor?
+ 
+   func cachedOrLocal(_ source: String?, size: CGSize, scale: CGFloat) -> UIImage? {
+     guard let source, !source.isEmpty else { return nil }
+@@ -73,6 +77,55 @@ final class CarPlayImageLoader {
+     }
+   }
+ 
++  /// Row and tile images: a symbol becomes a white glyph on a square grey plate, the size and shape of the artwork
++  /// beside it, so titles line up. Glyphs are sized and centred by what is drawn, so wide and tall ones look equally big.
++  /// The plate suits the light and the dark look.
++  static func tile(_ image: UIImage?, size: CGSize, colored: Bool = false) -> UIImage? {
++    guard let image, image.isSymbolImage else { return image }
++    let side = min(size.width, size.height)
++    let symbol = (image.applyingSymbolConfiguration(.init(pointSize: 100, weight: .semibold)) ?? image)
++      .withTintColor(.white, renderingMode: .alwaysOriginal)
++    let drawn = bounds(of: symbol, key: image)
++    let ratio = min(
++      side * 0.42 / max(1, (drawn.width * drawn.height).squareRoot()), side * 0.52 / max(1, drawn.width, drawn.height))
++    let format = UIGraphicsImageRendererFormat()
++    format.scale = 3
++    return UIGraphicsImageRenderer(size: CGSize(width: side, height: side), format: format).image { context in
++      (colored ? plateColor ?? greyPlate : greyPlate).setFill()
++      context.fill(CGRect(x: 0, y: 0, width: side, height: side))
++      symbol.draw(
++        in: CGRect(
++          x: side / 2 - drawn.midX * ratio, y: side / 2 - drawn.midY * ratio,
++          width: symbol.size.width * ratio, height: symbol.size.height * ratio))
++    }
++  }
++
++  /// The part of a symbol that is drawn. Its own size includes empty margins that differ per symbol.
++  private static func bounds(of symbol: UIImage, key: UIImage) -> CGRect {
++    if let known = drawnBounds.object(forKey: key) { return known.cgRectValue }
++    let full = CGRect(origin: .zero, size: symbol.size)
++    let width = Int(symbol.size.width.rounded(.up)), height = Int(symbol.size.height.rounded(.up))
++    var alpha = [UInt8](repeating: 0, count: width * height)
++    let context = CGContext(
++      data: &alpha, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
++      space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.alphaOnly.rawValue)
++    guard let context else { return full }
++    context.translateBy(x: 0, y: CGFloat(height))
++    context.scaleBy(x: 1, y: -1)
++    UIGraphicsPushContext(context)
++    symbol.draw(in: full)
++    UIGraphicsPopContext()
++    var left = width, right = -1, top = height, bottom = -1
++    for y in 0..<height {
++      for x in 0..<width where alpha[y * width + x] > 127 {
++        left = min(left, x); right = max(right, x); top = min(top, y); bottom = max(bottom, y)
++      }
++    }
++    let found = right < left ? full : CGRect(x: left, y: top, width: right - left + 1, height: bottom - top + 1)
++    drawnBounds.setObject(NSValue(cgRect: found), forKey: key)
++    return found
++  }
++
+   private func remoteOrFileURL(_ source: String) -> URL? {
+     guard let url = URL(string: source), let scheme = url.scheme?.lowercased(),
+       ["http", "https", "file"].contains(scheme)
+@@ -85,15 +138,16 @@ final class CarPlayImageLoader {
+   }
+ 
+   private static func scaled(_ image: UIImage, to size: CGSize, scale: CGFloat) -> UIImage {
+-    guard size.width > 0, size.height > 0,
+-      image.size.width > size.width || image.size.height > size.height
+-    else { return image }
+-    let ratio = min(size.width / image.size.width, size.height / image.size.height)
+-    let target = CGSize(width: image.size.width * ratio, height: image.size.height * ratio)
++    // Wide video covers are cut to their square centre: CarPlay sizes a row by its image, so one size keeps rows alike.
++    let square = min(size.width, size.height)
++    let side = min(image.size.width, image.size.height)
++    guard square > 0, side > 0 else { return image }
++    let target = CGSize(width: square, height: square)
++    let drawn = CGSize(width: image.size.width * square / side, height: image.size.height * square / side)
+     let format = UIGraphicsImageRendererFormat()
+     format.scale = scale
+     return UIGraphicsImageRenderer(size: target, format: format).image { _ in
+-      image.draw(in: CGRect(origin: .zero, size: target))
++      image.draw(in: CGRect(origin: CGPoint(x: (square - drawn.width) / 2, y: (square - drawn.height) / 2), size: drawn))
+     }
+   }
+ }
+diff --git a/node_modules/react-native-nitro-player/ios/carplay/CarPlayManager.swift b/node_modules/react-native-nitro-player/ios/carplay/CarPlayManager.swift
+index 3724978..727ffda 100644
+--- a/node_modules/react-native-nitro-player/ios/carplay/CarPlayManager.swift
++++ b/node_modules/react-native-nitro-player/ios/carplay/CarPlayManager.swift
+@@ -38,6 +38,10 @@ final class CarPlayManager: NSObject {
+     static let rootDefaultsKey = "NitroPlayerCarPlayRoot"
+     static let templateLoadTimeout: TimeInterval = 15
+     static let lazyLoadTimeout: TimeInterval = 30
++    /// How long a screen waits for the cover at its top
++    static let coverTimeout: TimeInterval = 1.5
++    static let coverSize = CGSize(width: 112, height: 112)
++    static let plateColorNotification = Notification.Name("SangeetCarPlayPlateColor")
+     static let queueTemplateId = "nitroplayer.queue"
+     static let defaultRootId = "nitroplayer.library"
+     static let barButtonImageSize = CGSize(width: 44, height: 44)
+@@ -52,6 +56,12 @@ final class CarPlayManager: NSObject {
+     var currentPlaylistId: String?
+   }
+ 
++  /// Rows and cards with a symbol the app asked for, whose plate follows the song
++  private enum Tile {
++    case row(() -> CPListItem?, symbol: UIImage, size: CGSize)
++    case cards(() -> CPListImageRowItem?, symbols: [(index: Int, symbol: UIImage, size: CGSize)])
++  }
++
+   private final class Binding {
+     weak var template: CPTemplate?
+     var model: CarPlayTemplateModel
+@@ -62,6 +72,10 @@ final class CarPlayManager: NSObject {
+     var loadGeneration = 0
+     var playingItems: [(item: CPListItem, trackId: String, playlistId: String?)] = []
+     var gridImageGeneration = 0
++    var tiles: [Tile] = []
++    var plateColor: UIColor?
++    /// How many of the first sections the details header stands for; 0 without one
++    var replacedSections = 0
+ 
+     init(template: CPTemplate, model: CarPlayTemplateModel) {
+       self.template = template
+@@ -81,6 +95,8 @@ final class CarPlayManager: NSObject {
+   private var interfaceController: CPInterfaceController?
+   private var bindings: [Binding] = []
+   private var rootBindings: [Binding] = []
++  /// Filled while the rows of a list are made
++  private var newTiles: [Tile] = []
+   private var rootJson = UserDefaults.standard.string(forKey: Constants.rootDefaultsKey)
+   private var shownRootJson: String?
+   private var nowPlaying: CarPlayNowPlayingModel?
+@@ -133,7 +149,15 @@ final class CarPlayManager: NSObject {
+ 
+   func push(json: String) throws {
+     let model = try decode(CarPlayTemplateModel.self, json)
+-    DispatchQueue.main.async { self.push(self.makeTemplate(model)) }
++    DispatchQueue.main.async {
++      self.withCover(model) {
++        let template = self.makeTemplate(model)
++        // Opened from a Now Playing button: when the stack is full, keep Now Playing under it
++        let nowPlayingTemplate = CPNowPlayingTemplate.shared
++        guard self.interfaceController?.topTemplate === nowPlayingTemplate else { return self.push(template) }
++        self.pushOrRestart([nowPlayingTemplate, template])
++      }
++    }
+   }
+ 
+   func update(json: String) throws {
+@@ -208,6 +232,7 @@ final class CarPlayManager: NSObject {
+     NitroPlayerLogger.log(
+       "CarPlay", "🚗 Connected, lists hold \(CPListTemplate.maximumItemCount) items in \(CPListTemplate.maximumSectionCount) sections")
+     interfaceController = controller
++    controller.delegate = self
+     setConnected(true)
+     installObserversIfNeeded()
+     CPNowPlayingTemplate.shared.add(self)
+@@ -263,6 +288,7 @@ final class CarPlayManager: NSObject {
+     rootBindings = bindings
+     let root: CPTemplate =
+       templates.count == 1 ? templates[0] : CPTabBarTemplate(templates: templates)
++    (root as? CPTabBarTemplate)?.delegate = self
+     controller.setRootTemplate(root, animated: false) { _, error in
+       if let error { NitroPlayerLogger.log("CarPlay", "❌ Root template refused: \(error)") }
+     }
+@@ -333,15 +359,61 @@ final class CarPlayManager: NSObject {
+   private func makeTemplate(_ model: CarPlayTemplateModel) -> CPTemplate {
+     let template: CPTemplate
+     switch model {
+-    case .list(let list): template = CPListTemplate(title: list.title, sections: [])
++    case .list(let list):
++      template = CPListTemplate(title: Self.showsOnlyImage(list.tab) ? nil : list.title, sections: [])
+     case .grid(let grid): template = CPGridTemplate(title: grid.title, gridButtons: [])
+     }
+     let binding = Binding(template: template, model: model)
+     bindings.append(binding)
++    if case .list(let list) = model, let template = template as? CPListTemplate, showDetailsHeader(list, on: template) {
++      binding.replacedSections = list.detailsHeader?.replaces ?? 0
++    }
+     fill(binding, with: model)
+     return template
+   }
+ 
++  /// Loads the cover a screen has at its top first: a header can only be made with it, and nothing changes once it is shown.
++  /// Without the cover in time the screen has no header.
++  private func withCover(_ model: CarPlayTemplateModel, then show: @escaping () -> Void) {
++    guard #available(iOS 26.4, *), case .list(let list) = model, let header = list.detailsHeader else { return show() }
++    var shown = false
++    let once = {
++      guard !shown else { return }
++      shown = true
++      show()
++    }
++    guard images.load(header.image, size: Constants.coverSize, scale: displayScale, completion: { _ in once() }) else { return once() }
++    DispatchQueue.main.asyncAfter(deadline: .now() + Constants.coverTimeout) { once() }
++  }
++
++  /// False when the list keeps its own first sections. CarPlay can refuse a header with an ObjC exception, which Swift cannot
++  /// catch, so it is set by the app's `CarPlayGuard` (modules/carplay-search); without that class there is none.
++  private func showDetailsHeader(_ list: CarPlayListModel, on template: CPListTemplate) -> Bool {
++    guard #available(iOS 26.4, *), let model = list.detailsHeader,
++      let cover = images.cachedOrLocal(model.image, size: Constants.coverSize, scale: displayScale), !cover.isSymbolImage,
++      let setter = NSClassFromString("CarPlayGuard") as AnyObject?
++    else { return false }
++    let set = NSSelectorFromString("setDetailsHeader:onList:")
++    guard setter.responds(to: set) else { return false }
++    let listId = list.id
++    let side = min(24, CPListTemplateDetailsHeader.maximumActionButtonSize.height)
++    let buttons = model.buttons.prefix(CPListTemplateDetailsHeader.maximumActionButtonCount).map { button -> CPButton in
++      let id = button.id
++      let image = CarPlayImageLoader.content(UIImage(systemName: button.image), fitting: CGSize(width: side, height: side))
++      let made = CPButton(image: image ?? UIImage()) { [weak self] _ in self?.emitSelect(id, templateId: listId) }
++      made.title = button.title
++      return made
++    }
++    let header = CPListTemplateDetailsHeader(
++      thumbnail: CPThumbnailImage(image: cover), title: model.title, subtitle: model.subtitle, actionButtons: Array(buttons))
++    header.wantsAdaptiveBackgroundStyle = true
++    if let refused = setter.perform(set, with: header, with: template)?.takeUnretainedValue() {
++      NitroPlayerLogger.log("CarPlay", "⚠️ Header refused: \(refused)")
++      return false
++    }
++    return true
++  }
++
+   /// A lazy template takes a non-lazy `model` as its content; anything else replaces the template
+   private func fill(_ binding: Binding, with model: CarPlayTemplateModel) {
+     if binding.model.isLazy, !model.isLazy {
+@@ -438,17 +510,26 @@ final class CarPlayManager: NSObject {
+     }
+   }
+ 
++  /// From iOS 26 the car draws a tab's title or its image, not both, and the template's own title counts as one.
++  /// A tab with an image and no title therefore gets neither title.
++  private static func showsOnlyImage(_ tab: CarPlayTabModel?) -> Bool {
++    guard let tab else { return false }
++    return tab.title == nil && tab.systemItem == nil && tab.image != nil
++  }
++
+   private func applyTab(_ tab: CarPlayTabModel?, title: String, to template: CPTemplate) {
+     template.showsTabBadge = tab?.badge ?? false
+     if let systemItem = tab?.systemItem.flatMap(Self.tabSystemItem) {
+       template.tabSystemItem = systemItem
+       return
+     }
+-    template.tabTitle = tab?.title ?? title
++    template.tabTitle = Self.showsOnlyImage(tab) ? nil : tab?.title ?? title
+     let size = CGSize(width: 32, height: 32)
+-    template.tabImage =
++    let image =
+       images.cachedOrLocal(tab?.image, size: size, scale: displayScale)
+       ?? UIImage(systemName: "music.note.list")
++    image?.accessibilityLabel = title
++    template.tabImage = image
+     images.load(tab?.image, size: size, scale: displayScale) { [weak template] image in
+       if let image { template?.tabImage = image }
+     }
+@@ -489,16 +570,60 @@ final class CarPlayManager: NSObject {
+ 
+   private func fillList(_ template: CPListTemplate, _ list: CarPlayListModel, _ binding: Binding) {
+     binding.playingItems.removeAll()
+-    var groups: [(section: CarPlayListSectionModel?, items: [CPListTemplateItem])] = (list.sections ?? []).map {
++    newTiles = []
++    var groups: [(section: CarPlayListSectionModel?, items: [CPListTemplateItem])] = (list.sections ?? []).dropFirst(binding.replacedSections).map {
+       section in
+       (section, section.items.map { makeRow($0, templateId: list.id, binding: binding) })
+     }
+     if let rows = sourceRows(list, binding: binding) {
+       groups.append((nil, rows))
+     }
++    binding.tiles = newTiles
++    binding.plateColor = CarPlayImageLoader.plateColor
++    newTiles = []
+     template.updateSections(limited(groups, templateId: list.id))
+   }
+ 
++  // MARK: - Symbol plates in the song's colour
++
++  /// The symbol when the app asked for one; covers and the placeholder for a missing cover are not coloured
++  private func symbol(_ source: String?) -> UIImage? {
++    guard let source, source != placeholders?.artwork, let image = IOSButtonConfig.image(named: source), image.isSymbolImage else { return nil }
++    return image
++  }
++
++  /// Only the pictures change, like a cover that arrives, so the list keeps its place and the dial its row
++  private func recolorTiles(_ binding: Binding) {
++    let color = CarPlayImageLoader.plateColor
++    guard binding.template != nil, binding.plateColor != color else { return }
++    binding.plateColor = color
++    for tile in binding.tiles {
++      switch tile {
++      case .row(let item, let symbol, let size):
++        item()?.setImage(CarPlayImageLoader.tile(symbol, size: size, colored: true))
++      case .cards(let item, let symbols):
++        guard #available(iOS 26.0, *), let item = item() else { continue }
++        let updated = item.elements
++        for entry in symbols where entry.index < updated.count {
++          updated[entry.index].image = CarPlayImageLoader.tile(entry.symbol, size: entry.size, colored: true) ?? UIImage()
++        }
++        item.elements = updated
++      }
++    }
++  }
++
++  /// A tab bar stands for the tab that is open
++  private func recolorTiles(in template: CPTemplate?) {
++    let shown = (template as? CPTabBarTemplate)?.selectedTemplate ?? template
++    bindings.filter { $0.template === shown && shown != nil }.forEach(recolorTiles)
++  }
++
++  private func plateColorChanged(_ color: UIColor?) {
++    CarPlayImageLoader.plateColor = color
++    guard let controller = interfaceController else { return }
++    recolorTiles(in: controller.topTemplate ?? controller.rootTemplate)
++  }
++
+   private func limited(
+     _ groups: [(section: CarPlayListSectionModel?, items: [CPListTemplateItem])], templateId: String
+   ) -> [CPListSection] {
+@@ -558,7 +683,8 @@ final class CarPlayManager: NSObject {
+ 
+   private func makeItem(_ model: CarPlayListItemModel, templateId: String, binding: Binding?) -> CPListItem {
+     let item = listItem(
+-      title: model.title, subtitle: model.subtitle, image: model.image, placeholder: nil,
++      title: model.title, subtitle: model.subtitle, image: model.image,
++      placeholder: model.image == nil ? nil : placeholders?.artwork,
+       accessory: accessoryType(model.accessory, opensSomething: model.action.opensSomething))
+     item.isExplicitContent = model.explicit ?? false
+     item.isEnabled = model.enabled ?? true
+@@ -590,13 +716,15 @@ final class CarPlayManager: NSObject {
+     accessory: CPListItemAccessoryType
+   ) -> CPListItem {
+     let size = CPListItem.maximumImageSize
++    let symbol = symbol(image)
+     let item = CPListItem(
+       text: title, detailText: subtitle,
+-      image: CarPlayImageLoader.content(
++      image: CarPlayImageLoader.tile(
+         images.cachedOrLocal(image, size: size, scale: displayScale)
+-          ?? placeholder.flatMap { images.cachedOrLocal($0, size: size, scale: displayScale) }, fitting: size),
++          ?? placeholder.flatMap { images.cachedOrLocal($0, size: size, scale: displayScale) }, size: size, colored: symbol != nil),
+       accessoryImage: nil, accessoryType: accessory)
+     item.playingIndicatorLocation = .trailing
++    if let symbol { newTiles.append(.row({ [weak item] in item }, symbol: symbol, size: size)) }
+     images.load(image, size: size, scale: displayScale) { [weak item] loaded in
+       if let loaded { item?.setImage(loaded) }
+     }
+@@ -607,15 +735,19 @@ final class CarPlayManager: NSObject {
+     let elements = Array(model.elements.prefix(Int(CPMaximumNumberOfGridImages)))
+     let scale = displayScale
+     let artwork = { (source: String, size: CGSize) -> UIImage in
+-      CarPlayImageLoader.content(
++      CarPlayImageLoader.tile(
+         self.images.cachedOrLocal(source, size: size, scale: scale)
+           ?? self.images.cachedOrLocal(self.placeholders?.artwork ?? "music.note", size: size, scale: scale),
+-        fitting: size) ?? UIImage()
++        size: size, colored: self.symbol(source) != nil) ?? UIImage()
+     }
+     let item: CPListImageRowItem
+     if #available(iOS 26.0, *) {
+       let sizes = elements.map { Self.imageRowElementSize(style: model.style, fillImage: $0.fillImage == true) }
+       item = Self.imageRowItem(model, elements: elements, images: zip(elements, sizes).map { artwork($0.image, $1) })
++      let symbols = elements.indices.compactMap { index in
++        symbol(elements[index].image).map { (index: index, symbol: $0, size: sizes[index]) }
++      }
++      if !symbols.isEmpty { newTiles.append(.cards({ [weak item] in item }, symbols: symbols)) }
+       for (index, element) in elements.enumerated() {
+         images.load(element.image, size: sizes[index], scale: scale) { [weak item] image in
+           guard let image, let item, index < item.elements.count else { return }
+@@ -904,8 +1036,11 @@ final class CarPlayManager: NSObject {
+     }
+     if action.loadTemplate == true {
+       requestTemplate(itemId: id, timeout: Constants.templateLoadTimeout) { [weak self] model in
+-        if let self, let model { self.push(self.makeTemplate(model)) }
+-        completion()
++        guard let self, let model else { return completion() }
++        self.withCover(model) {
++          self.push(self.makeTemplate(model))
++          completion()
++        }
+       }
+       return
+     }
+@@ -974,6 +1109,10 @@ final class CarPlayManager: NSObject {
+   private func installObserversIfNeeded() {
+     guard !playerObserversInstalled else { return }
+     playerObserversInstalled = true
++    // Sent by the app's own module (modules/carplay-search)
++    NotificationCenter.default.addObserver(forName: Constants.plateColorNotification, object: nil, queue: .main) { [weak self] note in
++      self?.plateColorChanged(note.object as? UIColor)
++    }
+     let refresh: () -> Void = { [weak self] in
+       guard let self, self.isConnected else { return }
+       self.refreshSnapshot()
+@@ -1033,6 +1172,12 @@ final class CarPlayManager: NSObject {
+   }
+ }
+ 
++extension CarPlayManager: CPInterfaceControllerDelegate, CPTabBarTemplateDelegate {
++  func templateWillAppear(_ aTemplate: CPTemplate, animated: Bool) { recolorTiles(in: aTemplate) }
++
++  func tabBarTemplate(_ tabBarTemplate: CPTabBarTemplate, didSelect selectedTemplate: CPTemplate) { recolorTiles(in: selectedTemplate) }
++}
++
+ extension CarPlayManager: CPNowPlayingTemplateObserver {
+   func nowPlayingTemplateUpNextButtonTapped(_ nowPlayingTemplate: CPNowPlayingTemplate) {
+     NitroPlayerLogger.log("CarPlay", "🚗 Up Next tapped, \(snapshot.queue.count) queued")
+diff --git a/node_modules/react-native-nitro-player/ios/carplay/CarPlayModels.swift b/node_modules/react-native-nitro-player/ios/carplay/CarPlayModels.swift
+index fd7ac54..961981c 100644
+--- a/node_modules/react-native-nitro-player/ios/carplay/CarPlayModels.swift
++++ b/node_modules/react-native-nitro-player/ios/carplay/CarPlayModels.swift
+@@ -197,6 +197,22 @@ struct CarPlayListSectionModel: Decodable {
+   let items: [CarPlayListRowModel]
+ }
+ 
++/// Cover, name and buttons at the top of a list, on a background CarPlay makes from the cover
++struct CarPlayDetailsHeaderModel: Decodable {
++  struct Button: Decodable {
++    let id: String
++    let title: String
++    let image: String
++  }
++
++  let image: String
++  let title: String
++  let subtitle: String?
++  let buttons: [Button]
++  /// How many of the first sections it takes the place of
++  let replaces: Int
++}
++
+ struct CarPlayHeaderButtonModel: Decodable {
+   let id: String
+   let image: String
+@@ -211,6 +227,8 @@ struct CarPlayListModel: Decodable {
+   let emptyTitle: String?
+   let emptySubtitle: String?
+   let barButtons: [CarPlayBarButtonModel]?
++  /// Left out when the cover is not there in time or CarPlay refuses it; a lazy template has none
++  var detailsHeader: CarPlayDetailsHeaderModel?
+   let tab: CarPlayTabModel?
+   let lazy: Bool?
+   let loadingTitle: String?
 diff --git a/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift b/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
 index d112479..0fc6569 100644
 --- a/node_modules/react-native-nitro-player/ios/core/TrackPlayerListener.swift
@@ -119,10 +572,133 @@ index d112479..0fc6569 100644
      stallWatchdogRecoveries = 0
    }
 diff --git a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
-index e224d7d..79e4db8 100644
+index e224d7d..0879601 100644
 --- a/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
 +++ b/node_modules/react-native-nitro-player/ios/media/MediaSessionManager.swift
-@@ -642,18 +642,63 @@ class MediaSessionManager {
+@@ -36,6 +36,9 @@ class MediaSessionManager {
+ 
+   // Tracks the artwork URL currently shown so we can discard stale async loads
+   private var lastArtworkUrl: String?
++  private var lastDuration: Double = 0
++  private var heldTrackId: String?
++  private var heldUntil = Date.distantPast
+ 
+   // Cached values received from playerQueue — main-thread-only reads (no sync needed)
+   private var cachedTrack: TrackItem?
+@@ -200,7 +203,9 @@ class MediaSessionManager {
+         }
+       }
+       // Refreshes run on every state change; only push when what CarPlay shows changes
+-      let shown = zip(carPlayButtons, looks).map { "\($0.id)=\($1)" }
++      let shown = zip(carPlayButtons, looks).map {
++        "\($0.id)=\($1)\(isCarPlayButtonDisabled($0.id) ? " disabled" : "")"
++      }
+       guard force || shown != carPlayButtonsShown else { return }
+       carPlayButtonsShown = shown
+       let buttons = zip(carPlayButtons, looks).compactMap { button, look -> CPNowPlayingButton? in
+@@ -209,7 +214,12 @@ class MediaSessionManager {
+         switch button.type ?? .image {
+         case .image:
+           guard let image = IOSButtonConfig.image(named: look) else { return nil }
+-          return CPNowPlayingImageButton(image: image, handler: handler)
++          guard isCarPlayButtonDisabled(id) else {
++            return CPNowPlayingImageButton(image: image, handler: handler)
++          }
++          let disabled = CPNowPlayingImageButton(image: Self.crossedOut(image), handler: handler)
++          disabled.isEnabled = false
++          return disabled
+         case .shuffle:
+           let shuffle = CPNowPlayingShuffleButton(handler: handler)
+           shuffle.isSelected = look == "on"
+@@ -232,6 +242,30 @@ class MediaSessionManager {
+     #endif
+   }
+ 
++  // Sangeet: an `image` button is off for a song (dimmed, crossed out, no presses) while the app has set the state
++  // "<button id>:disabled" for it with setNotificationButtonState
++  private func isCarPlayButtonDisabled(_ buttonId: String) -> Bool {
++    buttonStates.isActive("\(buttonId):disabled", trackId: cachedTrack?.id)
++  }
++
++  /// The icon with a diagonal line through it, like the system's ".slash" symbols
++  private static func crossedOut(_ image: UIImage) -> UIImage {
++    let size = image.size
++    return UIGraphicsImageRenderer(size: size).image { _ in
++      image.withTintColor(.black).draw(in: CGRect(origin: .zero, size: size))
++      let line = UIBezierPath()
++      line.move(to: CGPoint(x: size.width * 0.12, y: size.height * 0.08))
++      line.addLine(to: CGPoint(x: size.width * 0.88, y: size.height * 0.92))
++      line.lineCapStyle = .round
++      // A gap beside the line, then the line
++      line.lineWidth = size.width * 0.24
++      line.stroke(with: .clear, alpha: 1)
++      UIColor.black.setStroke()
++      line.lineWidth = size.width * 0.09
++      line.stroke()
++    }.withRenderingMode(.alwaysTemplate)
++  }
++
+   private func onCarPlayButtonPress(_ buttonId: String) {
+     guard let button = carPlayButtons.first(where: { $0.id == buttonId }),
+       let track = cachedTrack
+@@ -310,6 +344,24 @@ class MediaSessionManager {
+ 
+   // MARK: - Now Playing Info
+ 
++  // Sangeet: a new song's length is often unknown for a moment (songs from the home feed carry none). CarPlay removes the
++  // progress bar and times at length 0, on every skip. So the last length stays until the new one is known; after 3 s (a
++  // live stream) the bar goes.
++  private func heldDuration(for trackId: String) -> Double {
++    guard lastDuration > 0 else { return 0 }
++    if heldTrackId != trackId {
++      heldTrackId = trackId
++      heldUntil = Date().addingTimeInterval(3)
++      DispatchQueue.main.asyncAfter(deadline: .now() + 3.1) { [weak self] in
++        guard let self, self.cachedTrack?.id == trackId, self.heldTrackId == trackId else { return }
++        self.refreshInternal()
++      }
++    }
++    if Date() < heldUntil { return lastDuration }
++    lastDuration = 0
++    return 0
++  }
++
+   private func updateNowPlayingInfoInternal(
+     track: TrackItem,
+     state: PlayerState,
+@@ -325,6 +377,11 @@ class MediaSessionManager {
+     } else {
+       effectiveDuration = 0
+     }
++    let shownDuration = effectiveDuration > 0 ? effectiveDuration : heldDuration(for: track.id)
++    if effectiveDuration > 0 {
++      lastDuration = effectiveDuration
++      heldTrackId = nil
++    }
+ 
+     let currentPosition = state.currentPosition
+     let safePosition = currentPosition.isNaN || currentPosition.isInfinite ? 0 : currentPosition
+@@ -336,7 +393,7 @@ class MediaSessionManager {
+       MPMediaItemPropertyArtist: track.artist,
+       MPMediaItemPropertyAlbumTitle: track.album,
+       MPNowPlayingInfoPropertyElapsedPlaybackTime: safePosition,
+-      MPMediaItemPropertyPlaybackDuration: effectiveDuration,
++      MPMediaItemPropertyPlaybackDuration: shownDuration,
+       MPNowPlayingInfoPropertyPlaybackRate: isPlaying ? playbackSpeed : 0.0,
+       MPNowPlayingInfoPropertyDefaultPlaybackRate: playbackSpeed,
+       MPNowPlayingInfoPropertyPlaybackQueueCount: max(1, queueCount),
+@@ -566,7 +623,9 @@ class MediaSessionManager {
+     let isNotLast = positionInQueue < queueCount - 1
+ 
+     let playerDuration = state.totalDuration
+-    let hasDuration = playerDuration > 0 && !playerDuration.isNaN && !playerDuration.isInfinite
++    // Sangeet: CarPlay draws another progress bar while seeking is off and cross-fades the two, so seeking follows the length
++    // on show, not the player's, which is unknown for a moment after every skip. A seek waits for the item to load.
++    let hasDuration = lastDuration > 0 || (playerDuration > 0 && !playerDuration.isNaN && !playerDuration.isInfinite)
+ 
+     commandCenter.nextTrackCommand.isEnabled = hasCurrentTrack && isNotLast
+     commandCenter.previousTrackCommand.isEnabled = hasCurrentTrack
+@@ -642,18 +701,63 @@ class MediaSessionManager {
        return
      }
  

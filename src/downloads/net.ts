@@ -21,6 +21,16 @@ export function startNet(): void {
   });
 }
 
+/** Runs `fn` each time the connection comes back after being away. */
+export function onBackOnline(fn: () => void): () => void {
+  let was = isOffline();
+  return onNetChange(() => {
+    const now = isOffline();
+    if (was && !now) fn();
+    was = now;
+  });
+}
+
 export const isOffline = () => useNet.getState().forcedOffline || !useNet.getState().connected;
 export const useIsOffline = () => useNet((s) => s.forcedOffline || !s.connected);
 

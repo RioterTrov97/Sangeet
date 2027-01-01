@@ -34,7 +34,7 @@ export function TrackRow({ track, onPress, index, fallbackArt, showDuration = tr
   const openSheet = () => trackSheet(track, fallbackArt);
   return (
     <View>
-      <Pressable style={styles.row} onPress={onPress} onLongPress={openSheet} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${track.title} by ${artist}${detail ? `, ${detail}` : ''}${active ? ', now playing' : ''}`} accessibilityHint="Long press for more options">
+      <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={onPress} onLongPress={openSheet} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${track.title} by ${artist}${detail ? `, ${detail}` : ''}${active ? ', now playing' : ''}`} accessibilityHint="Long press for more options">
         {index !== undefined ? (
           <View style={styles.index}>{active ? <Accent>{(accent) => <Equalizer playing={isPlaying} color={accent} />}</Accent> : <Text style={styles.indexText}>{index + 1}</Text>}</View>
         ) : null}
@@ -87,6 +87,7 @@ export function TrackRow({ track, onPress, index, fallbackArt, showDuration = tr
 }
 
 const styles = StyleSheet.create((theme) => ({
+  pressed: { opacity: 0.6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingLeft: theme.spacing.lg, paddingRight: theme.spacing.xs, paddingVertical: theme.spacing.sm },
   index: { width: 22, alignItems: 'center' },
   indexText: { color: theme.colors.textSecondary, ...theme.typography.body },

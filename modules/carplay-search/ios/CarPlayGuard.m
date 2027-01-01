@@ -17,4 +17,31 @@
   }
 }
 
++ (NSString *)setHeaderButtons:(NSArray<CPGridButton *> *)buttons onList:(CPListTemplate *)list {
+  @try {
+    list.headerGridButtons = buttons;
+    return nil;
+  } @catch (NSException *e) {
+    return e.reason ?: e.name;
+  }
+}
+
++ (NSString *)setDetailsHeader:(CPListTemplateDetailsHeader *)header onList:(CPListTemplate *)list {
+  @try {
+    list.listHeader = header;
+    return nil;
+  } @catch (NSException *e) {
+    return e.reason ?: e.name;
+  }
+}
+
++ (CGRect)windowBoundsOf:(CPTemplateApplicationScene *)scene {
+  @try {
+    UIWindow *window = scene.carWindow;
+    return window ? window.bounds : CGRectZero;
+  } @catch (NSException *e) {
+    return CGRectZero;
+  }
+}
+
 @end

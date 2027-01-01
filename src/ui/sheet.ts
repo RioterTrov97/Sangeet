@@ -18,7 +18,7 @@ export type SheetAction = {
   onPress?: () => void | Promise<void>;
   /**
    * Runs `onPress` only once the sheet's native modal is gone. Needed for actions that present a system screen (the Files
-   * picker): presented over the closing sheet, it is torn down together with it.
+   * picker, the share sheet): presented over the closing sheet, it is torn down together with it.
    */
   afterGone?: boolean;
 };

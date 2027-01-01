@@ -1,4 +1,4 @@
-import { DEFAULT_LAYOUT, LAYOUTS, layoutForMode, layoutForSwitch, sideOfLayout, lyricsKind, gridColumns, parseLayout, resolveLayout, sideVideoSize } from './layout';
+import { DEFAULT_LAYOUT, LAYOUTS, layoutForMode, layoutForSwitch, sideOfLayout, lyricsKind, gridColumns, noLyricsNote, parseLayout, resolveLayout, showsLyrics, sideVideoSize } from './layout';
 
 describe('layout parsing', () => {
   it('defaults to Video only and has the six layouts', () => {
@@ -51,6 +51,16 @@ describe('remote mode mapping', () => {
   it('maps the phone video/audio modes onto layouts', () => {
     expect(layoutForMode('video')).toBe('video');
     expect(layoutForMode('audio')).toBe('music');
+  });
+});
+
+describe('the Layout picker without lyrics', () => {
+  it('says why, and never ticks a layout that is dimmed', () => {
+    expect(noLyricsNote('none', 'none')).toBe('No lyrics for this song');
+    expect(noLyricsNote('failed', lyricsKind('failed', null))).toBe("Couldn't check for lyrics");
+    expect(noLyricsNote('loading', 'loading')).toBeUndefined();
+    expect(noLyricsNote('ready', 'plain')).toBeUndefined();
+    for (const pref of LAYOUTS) for (const video of [true, false, undefined]) expect(showsLyrics(resolveLayout(pref, video, 'none'))).toBe(false);
   });
 });
 

@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Icon } from './Icon';
-import { StyleSheet } from 'react-native-unistyles';
+import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { useNavigation } from 'expo-router';
 import { create } from 'zustand';
 
@@ -14,7 +14,9 @@ import { useVideoStore } from '../video/controller';
 import { nextFit, resolveFit, type VideoFitPref } from '../video/fit';
 import { getJson, setJson } from '../util/storage';
 import { IconButton, PlayButton } from './Controls';
+import { LyricsButton } from './LyricsButton';
 import { LyricsView } from './LyricsView';
+import { hasLyrics, useLyricsView } from './lyricsChoice';
 import { PlainLyrics } from './PlainLyrics';
 import { Scrubber } from './Scrubber';
 import { tap } from './haptic';
@@ -56,19 +58,19 @@ export const useVideoFullscreen = create<boolean>(() => false);
 export function VideoFullscreen({ onClose }: { onClose: () => void }) {
   const { width: W, height: H } = useWindowDimensions(); // landscape: W is the long side
   const insets = useSafeAreaInsets();
+  const { theme } = useUnistyles();
   const navigation = useNavigation();
   const { player } = useVideoStore();
   const { track, isPlaying } = useNowPlaying();
   const { position, duration } = useProgress();
-  const { lyrics } = useLyrics(track);
+  const { lyrics, status, retry } = useLyrics(track);
+  const lyricsView = useLyricsView(track ? status : 'loading', hasLyrics(lyrics));
   const timing = useLyricsTiming(track);
   const sync = useLyricsSync(track);
   const offset = timing.offsetMs;
   const [controls, setControls] = useState(true);
-  const [showLyrics, setShowLyrics] = useState(false);
   const [closing, setClosing] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hasLyrics = !!(lyrics?.synced?.length || lyrics?.plain);
   const fitPref = useVideoFit();
   const videoSize = useVideoSize(player);
   const fit = resolveFit(fitPref, videoSize, Math.max(W, H), Math.min(W, H));
@@ -138,7 +140,7 @@ export function VideoFullscreen({ onClose }: { onClose: () => void }) {
     <View style={styles.root}>
       {player ? <VideoView player={player} style={StyleSheet.absoluteFill} contentFit={fit === 'fill' ? 'cover' : 'contain'} nativeControls={false} allowsPictureInPicture={false} fullscreenOptions={{ enable: false }} /> : null}
       <Pressable style={StyleSheet.absoluteFill} onPress={toggle} accessibilityLabel="Show or hide video controls" />
-      {showLyrics && hasLyrics ? (
+      {lyricsView.shown && hasLyrics(lyrics) ? (
         <View style={styles.lyricsWrap} pointerEvents="box-none">
           <LinearGradient pointerEvents="none" colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.72)']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={StyleSheet.absoluteFill} />
           <View style={[styles.lyrics, { right: sideR - 12 }]}>
@@ -173,7 +175,7 @@ export function VideoFullscreen({ onClose }: { onClose: () => void }) {
               <Icon name={FIT_ICON[fitPref]} size={16} tintColor="#fff" />
               <Text style={styles.fitText}>{FIT_LABEL[fitPref]}</Text>
             </Pressable>
-            {hasLyrics ? <IconButton name="quote.bubble" size={22} color="#fff" active={showLyrics} label={showLyrics ? 'Hide lyrics' : 'Show lyrics'} onPress={act(() => setShowLyrics((v) => !v))} /> : <View style={{ width: 22 }} />}
+            <LyricsButton state={lyricsView.button} size={22} color="#fff" accent={theme.colors.accent} onToggle={act(() => lyricsView.show(!lyricsView.shown))} onRetry={act(retry)} />
           </View>
           <View style={[styles.bottom, { left: sideL, right: sideR }]} pointerEvents="box-none">
             <PlayButton size={46} playing={isPlaying} fill="#ffffff" onPress={act(() => void togglePlay())} />

@@ -1,3 +1,4 @@
+import type { LyricsStatus } from '../lyrics/types';
 import type { RemoteLayout, RemoteMode } from '../remote/protocol';
 
 // The pure Now Playing layout model, shared by the TV (which shows a layout) and the phone (which mirrors and chooses it).
@@ -58,8 +59,14 @@ export function layoutForSwitch(current: TvLayout, side: RemoteMode, lastVl: Vid
   return current === 'video' ? 'music' : isVideoLyrics(current) ? 'musicLyrics' : current;
 }
 
-/** Lyrics lookup state -> what the layouts care about. */
-export function lyricsKind(status: 'loading' | 'ready' | 'none', lyrics: { synced?: readonly unknown[]; plain?: string } | null): LyricsKind {
+/** Why the layouts with lyrics can't be chosen now; undefined while they can. */
+export function noLyricsNote(status: LyricsStatus, kind: LyricsKind): string | undefined {
+  if (kind !== 'none') return undefined;
+  return status === 'failed' ? "Couldn't check for lyrics" : 'No lyrics for this song';
+}
+
+/** Lyrics lookup state -> what the layouts care about (a failed lookup shows no lyrics either). */
+export function lyricsKind(status: LyricsStatus, lyrics: { synced?: readonly unknown[]; plain?: string } | null): LyricsKind {
   if (status === 'loading') return 'loading';
   if (lyrics?.synced?.length) return 'synced';
   if (lyrics?.plain?.trim()) return 'plain';

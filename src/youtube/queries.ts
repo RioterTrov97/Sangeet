@@ -41,7 +41,8 @@ export function useSearchType(q: string, type: SearchType) {
 }
 
 export const useAlbum = (id: string) => useQuery({ queryKey: ['yt', 'album', id], queryFn: () => getAlbum(id), staleTime: 3600_000 });
-export const useArtist = (id: string) => useQuery({ queryKey: ['yt', 'artist', id], queryFn: () => getArtist(id), staleTime: 3600_000 });
+export const artistQuery = (id: string) => ({ queryKey: ['yt', 'artist', id] as const, queryFn: () => getArtist(id), staleTime: 3600_000 });
+export const useArtist = (id: string) => useQuery(artistQuery(id));
 export const useHome = () => useQuery({ queryKey: ['yt', 'home'], queryFn: getHome, ...homeCache() });
 
 /** Playlist header + paged tracks. */

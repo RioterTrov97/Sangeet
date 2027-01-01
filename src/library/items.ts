@@ -1,5 +1,6 @@
 import { recentAlbums, recentArtists } from '../player/history';
 import type { Album, Artist, Track } from '../youtube/models';
+import { withPicture } from './artistPictures';
 import type { SavedItem } from './store';
 
 export type LibraryFilter = 'playlists' | 'albums' | 'artists' | 'downloaded';
@@ -19,7 +20,7 @@ export function libraryItems(filter: LibraryFilter | null, saved: SavedItem[], h
   if (filter === 'downloaded') return [];
   if (filter === 'playlists') items = saved.filter((x) => x.kind === 'playlist');
   else if (filter === 'albums') items = dedupe([...saved.filter((x) => x.kind === 'album'), ...playedAlbums]);
-  else if (filter === 'artists') items = dedupe([...saved.filter((x) => x.kind === 'artist'), ...playedArtists]);
+  else if (filter === 'artists') items = dedupe([...saved.filter((x) => x.kind === 'artist'), ...playedArtists]).map((x) => (x.kind === 'artist' ? withPicture(x) : x));
   else items = dedupe([...saved, ...playedAlbums, ...playedArtists]);
   return sort === 'az' ? [...items].sort((a, b) => nameOf(a).localeCompare(nameOf(b))) : items;
 }

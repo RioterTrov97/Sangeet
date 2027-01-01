@@ -1,6 +1,6 @@
 import { router, useLocalSearchParams } from 'expo-router';
 import { useMemo } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { fmtBytes } from '../downloads/format';
@@ -10,11 +10,11 @@ import { setMixOffline } from '../mixes';
 import { playTracks } from '../player';
 import { showNotice } from '../util/notice';
 import type { Track } from '../youtube/models';
-import { IconButton, PlayButton } from './Controls';
+import { IconButton, Pill, PlayButton } from './Controls';
 import { downloadedCollectionOf, GroupArt, groupLabel, songCount } from './DownloadRows';
 import { tap } from './haptic';
 import { Header, Screen, useScreenTop } from './Layout';
-import { openAlbum, openPlaylist } from './nav';
+import { go, openAlbum, openPlaylist } from './nav';
 import { playSong } from './playSong';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { confirmSheet } from './sheet';
@@ -49,9 +49,9 @@ export function DownloadedScreen() {
   const localId = id.startsWith('local:') ? id.slice(6) : undefined;
   const openFull =
     kind === 'album' ? () => openAlbum(id)
-    : kind === 'liked' ? () => router.push('/liked')
-    : kind === 'mix' ? () => router.push({ pathname: '/mixes/[id]', params: { id } })
-    : localId ? (playlists.some((p) => p.id === localId) ? () => router.push({ pathname: '/local/[id]', params: { id: localId } }) : undefined)
+    : kind === 'liked' ? () => go('/liked')
+    : kind === 'mix' ? () => go({ pathname: '/mixes/[id]', params: { id } })
+    : localId ? (playlists.some((p) => p.id === localId) ? () => go({ pathname: '/local/[id]', params: { id: localId } }) : undefined)
     : () => openPlaylist(id);
   const label = groupLabel(group).toLowerCase();
   const play = { source: `downloaded:${kind}:${id}`, sourceName: group.name };
@@ -79,7 +79,7 @@ export function DownloadedScreen() {
         ListHeaderComponent={
           <View style={[styles.hero, { paddingTop: topInset + layout.heroGap }]}>
             <View style={styles.art}>
-              <GroupArt group={group} first={tracks[0]} size={180} />
+              <GroupArt group={group} first={tracks[0]} size={220} />
             </View>
             <Text style={styles.title} accessibilityRole="header" numberOfLines={2}>{group.name}</Text>
             <Text style={styles.meta}>{`Downloaded ${label} • ${songCount(tracks.length)} • ${fmtBytes(bytes)}`}</Text>
@@ -94,16 +94,8 @@ export function DownloadedScreen() {
         }
         renderItem={({ item, index }: { item: Track; index: number }) => <TrackRow track={item} onPress={() => playSong(tracks, index, play)} />}
       />
-      <Header title={group.name} scrollY={scrollY} back threshold={220} />
+      <Header title={group.name} scrollY={scrollY} back threshold={240} />
     </Screen>
-  );
-}
-
-function Pill({ label, a11y, onPress }: { label: string; a11y?: string; onPress: () => void }) {
-  return (
-    <Pressable style={styles.pill} hitSlop={6} onPress={onPress} accessibilityRole="button" accessibilityLabel={a11y ?? label}>
-      <Text style={styles.pillText}>{label}</Text>
-    </Pressable>
   );
 }
 
@@ -115,6 +107,4 @@ const styles = StyleSheet.create((theme) => ({
   meta: { color: theme.colors.textSecondary, ...theme.typography.body },
   actions: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, marginTop: theme.spacing.md },
   flex: { flex: 1 },
-  pill: { height: 36, justifyContent: 'center', paddingHorizontal: theme.spacing.lg, borderRadius: theme.radii.full, backgroundColor: theme.colors.surfaceElevated },
-  pillText: { color: theme.colors.text, ...theme.typography.body },
 }));

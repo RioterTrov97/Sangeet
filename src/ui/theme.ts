@@ -35,7 +35,7 @@ export const typography = {
 } as const;
 
 /** Vertical layout constants shared by Screen/SheetScreen: header bar height and the gap under a card sheet's top edge. */
-export const layout = { headerBar: 60, sheetTop: 12, heroGap: 8 } as const;
+export const layout = { headerBar: 56, sheetTop: 12, heroGap: 8 } as const;
 
 export const darkTheme = { colors, spacing, radii, typography, layout } as const;
 

@@ -60,6 +60,12 @@ export class StartRetry {
   }
 }
 
+/**
+ * A failed song is reloaded a moment later, and its fresh stream takes time too. The place to reload it at, or -1 when the
+ * user skipped on meanwhile: the song is often still in the queue then, and reloading it would jump back to it.
+ */
+export const retryIndex = (now: { queue: { id: string }[]; index: number }, id: string): number => (now.queue[now.index]?.id === id ? now.index : -1);
+
 /** A song counts as finished when it got within this much of its known length (lengths are rounded and tails can be silent). */
 export const END_SLACK_S = 15;
 /** True when a track at `at` seconds of a `dur`-second song had clearly not reached its end (unknown or short lengths never count). */

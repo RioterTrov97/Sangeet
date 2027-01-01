@@ -8,13 +8,13 @@ import { listMixes, type MixSummary } from '../../mixes';
 import type { Album, MusicItem, Playlist, Track } from '../../youtube/models';
 import { useBecause, useFollowedReleases } from '../../youtube/queries';
 import { itemSheet, trackSheet } from '../actions';
+import { tap } from '../haptic';
 import { itemSubtitle } from '../itemText';
 import { CARD, Card } from '../Layout';
 import { MixTile } from '../mixes/MixTile';
 import { useBuilt } from '../mixes/useMixes';
-import { openPlaylist } from '../nav';
+import { go, openItem } from '../nav';
 import { CardRow, Shelf } from '../Shelf';
-import { useBusy } from '../useBusy';
 import type { Mood } from '../../youtube/api';
 import { ChartPanel, ChartPlaylists, Genres, Spotlight, Tiles, TopArtists, Videos } from './discover';
 import { ShelfSkeleton, SongsSkeleton, useLogOnce } from './parts';
@@ -74,7 +74,7 @@ export function HomeSection({ id, content: c, onDiscover, onDismissSignIn }: Sec
     case 'offline':
       return <ReadyOffline />;
     case 'artists':
-      return <Shelf title="Your artists" items={c.personal.artistItems.slice(0, 12)} source="home-artists" {...(c.signedIn ? undefined : { action: 'Edit', onAction: () => router.push('/pick-artists' as never) })} />;
+      return <Shelf title="Your artists" items={c.personal.artistItems.slice(0, 12)} source="home-artists" {...(c.signedIn ? undefined : { action: 'Edit', onAction: () => go('/pick-artists' as never) })} />;
     case 'topSongs':
       return <ChartPanel songs={c.topSongs} loading={c.loading} />;
     case 'spotlight':
@@ -106,7 +106,7 @@ function Pinned() {
 }
 
 function ReadyOffline() {
-  return <PlaceShelf title="Ready offline" places={useReadyOffline()} source="home-offline" action="Downloads" onAction={() => router.push('/downloads')} />;
+  return <PlaceShelf title="Ready offline" places={useReadyOffline()} source="home-offline" action="Downloads" onAction={() => go('/downloads')} />;
 }
 
 type Made = { key: string; mix: MixSummary } | { key: string; playlist: Playlist } | { key: string; artist: TopArtist };
@@ -123,17 +123,16 @@ function MadeForYou({ content: { mixes, personal, hero } }: { content: HomeConte
       ...personal.artists.filter((a) => a.id !== big).slice(0, ARTIST_MIXES).map((artist) => ({ key: artist.id, artist })),
     ];
   }, [own, mixes, personal.artists, hero]);
-  const all = own.some((m) => m.id !== 'skipped') ? { action: 'See all', onAction: () => router.push('/mixes' as never) } : undefined;
+  const all = own.some((m) => m.id !== 'skipped') ? { action: 'See all', onAction: () => go('/mixes' as never) } : undefined;
   return <CardRow title="Made for you" {...all} items={items} keyOf={(m) => m.key} render={(m) => ('mix' in m ? <MixCard mix={m.mix} /> : 'artist' in m ? <ArtistMixCard artist={m.artist} /> : <MixPlaylistCard playlist={m.playlist} />)} />;
 }
 
 const MixCard = ({ mix: m }: { mix: MixSummary }) => <Card art={[]} cover={<MixTile id={m.id} title={m.title} size={CARD.cover} />} title={m.title} subtitle={m.subtitle} onPress={() => openMix(m.id)} />;
 
-const MixPlaylistCard = ({ playlist: p }: { playlist: Playlist }) => <Card art={p.artwork} title={p.title} subtitle={itemSubtitle(p)} onPress={() => openPlaylist(p.id)} onLongPress={() => itemSheet(p)} />;
+const MixPlaylistCard = ({ playlist: p }: { playlist: Playlist }) => <Card art={p.artwork} title={p.title} subtitle={itemSubtitle(p)} onPress={() => openItem(p)} onLongPress={() => itemSheet(p)} />;
 
 function ArtistMixCard({ artist: a }: { artist: TopArtist }) {
-  const [busy, run] = useBusy();
-  return <Card art={a.topTrack.artwork} title={`${a.name} Mix`} subtitle="Artist radio" busy={busy} onPress={() => run(() => playArtistMix(a))} onLongPress={() => trackSheet(a.topTrack)} />;
+  return <Card art={a.topTrack.artwork} title={`${a.name} Mix`} subtitle="Artist radio" onPress={() => (tap(), playArtistMix(a))} onLongPress={() => trackSheet(a.topTrack)} />;
 }
 
 /** Latest releases of followed artists (cached ~12h per artist); hidden until something recent shows up. */

@@ -160,8 +160,10 @@ describe('the "On TV" status model', () => {
     expect(videoChip('v', 'music', 'failed').icon).toBe('failed');
   });
   it('lyrics chip: synced, offset, may be out of sync, plain, none, hidden, loading', () => {
-    const l = (o: Partial<{ kind: 'synced' | 'plain' | 'none' | 'loading'; offsetMs: number; uncertain: boolean; hidden: boolean }>) => ({ kind: 'synced' as const, offsetMs: 0, uncertain: false, hidden: false, ...o });
+    const l = (o: Partial<{ kind: 'synced' | 'plain' | 'none' | 'loading'; offsetMs: number; uncertain: boolean; hidden: boolean; failed: boolean }>) => ({ kind: 'synced' as const, offsetMs: 0, uncertain: false, hidden: false, ...o });
     expect(lyricsChip(l({}))).toMatchObject({ icon: 'synced', label: 'Synced' });
+    expect(lyricsChip(l({ kind: 'none' })).label).toBe('No lyrics');
+    expect(lyricsChip(l({ kind: 'none', failed: true })).label).toBe("Couldn't check lyrics");
     expect(lyricsChip(l({ offsetMs: 1000 })).label).toBe('Sync +1.0 s');
     expect(lyricsChip(l({ uncertain: true }))).toMatchObject({ icon: 'unsure', label: 'May be out of sync' });
     expect(lyricsChip(l({ kind: 'plain' })).icon).toBe('plain');

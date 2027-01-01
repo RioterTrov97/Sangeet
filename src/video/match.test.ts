@@ -184,3 +184,14 @@ describe('mergeCandidates', () => {
     expect(m.artists).toEqual([{ name: 'X' }]);
   });
 });
+
+describe('a song without a known length (tapped in Search or on Home)', () => {
+  const s: MatchSong = { id: 's', title: 'Yellow', artists: [{ name: 'Coldplay' }] };
+  const official: VideoCandidate = { id: 'mv', title: 'Coldplay - Yellow (Official Video)', channel: { name: 'Coldplay', verified: true }, durationSec: 273, views: 900_000_000, videoType: 'official', source: 'ytm' };
+  it('still finds its music video', () => {
+    expect(rankVideoCandidates(s, [official]).best).toMatchObject({ id: 'mv', tier: 'A' });
+  });
+  it('but not a very long upload', () => {
+    expect(rankVideoCandidates(s, [{ ...official, durationSec: 3600 }]).best).toBeUndefined();
+  });
+});

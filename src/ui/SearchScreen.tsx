@@ -2,7 +2,7 @@ import { useFloatingInset } from './floating';
 import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from './Icon';
-import { Alert, Keyboard, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
+import { Alert, Keyboard, Pressable, Text, TextInput, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { playTracks, seekTo } from '../player';
@@ -14,7 +14,7 @@ import { useIsOffline } from '../downloads/net';
 import { MoodTile } from './MoodTile';
 import { useMoods, useSearchAll, useSearchSuggestions, useSearchType } from '../youtube/queries';
 import { loadMoodArt } from '../search/moodArt';
-import { Chip } from './Controls';
+import { Chip, ChipRow } from './Controls';
 import { MusicItemRow } from './ItemRow';
 import { Screen, SectionTitle, TabHeader, useTabTop } from './Layout';
 import { AvatarMenu } from './AvatarMenu';
@@ -29,7 +29,8 @@ import { itemSheet } from './actions';
 import { MoreButton } from './MoreButton';
 import { itemSubtitle, itemTitle } from './itemText';
 import { ErrorState, Skeleton, EmptyState } from './States';
-import { openItem } from './nav';
+import { go, openItem } from './nav';
+import { Touch } from './Touch';
 import { logWarn } from '../util/log';
 
 async function seekFromEnd(sec: number): Promise<void> {
@@ -59,7 +60,6 @@ function useDebounced<T>(value: T, ms: number): T {
 export function SearchScreen() {
   const floatInset = useFloatingInset();
   const { scrollY, onScroll } = useScrollY();
-  const top = useTabTop(true);
   const [input, setInput] = useState('');
   const [query, setQuery] = useState('');
   const [focused, setFocused] = useState(false);
@@ -156,24 +156,31 @@ export function SearchScreen() {
   };
 
   const offline = useIsOffline();
+  const top = useTabTop(!offline, !offline && !!(query || recent.length));
   if (offline) {
     return (
       <Screen top="under">
         <View style={{ paddingTop: top }}>
-          <EmptyState icon="wifi.slash" tone="offline" title="Search needs a connection" body="You're offline. Your downloaded music is in Library, under Downloads." action={{ label: 'Open downloads', kind: 'secondary', onPress: () => router.push('/downloads' as never) }} />
+          <EmptyState icon="wifi.slash" tone="offline" title="Search needs a connection" body="You're offline. Your downloaded music is in Library, under Downloads." action={{ label: 'Open downloads', kind: 'secondary', onPress: () => go('/downloads' as never) }} />
         </View>
         <TabHeader title="Search" scrollY={scrollY} left={<AvatarMenu />} right={<MicButton voice={voice} />} />
       </Screen>
     );
   }
 
-  const chipRow = (
-    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+  const chipRow = query ? (
+    <ChipRow>
       {CHIPS.map((c) => (
         <Chip key={c.key} label={c.label} selected={chip === c.key} onPress={() => setChip(c.key)} />
       ))}
-    </ScrollView>
-  );
+    </ChipRow>
+  ) : recent.length ? (
+    <ChipRow>
+      {recent.slice(0, 6).map((r) => (
+        <Chip key={r} label={r} onPress={() => submit(r)} />
+      ))}
+    </ChipRow>
+  ) : null;
 
   return (
     <Screen top="under">
@@ -188,7 +195,6 @@ export function SearchScreen() {
               <AnimatedFlashList
                 onScroll={onScroll}
                 scrollEventThrottle={16}
-                ListHeaderComponent={chipRow}
                 data={(all.data ?? []).flatMap((s) => [{ header: s.title } as const, ...s.items.slice(0, s.title === 'Top result' ? 1 : 6).map((it) => ({ it, top: s.title === 'Top result' }))])}
                 keyExtractor={(x: any, i: number) => ('header' in x ? `h-${x.header}` : `${x.it.kind}-${x.it.id}-${i}`)}
                 getItemType={(x: any) => ('header' in x ? 'h' : x.top ? 'top' : 'row')}
@@ -206,7 +212,6 @@ export function SearchScreen() {
             <AnimatedFlashList
               onScroll={onScroll}
               scrollEventThrottle={16}
-              ListHeaderComponent={chipRow}
               data={typed.items}
               keyExtractor={(x: MusicItem, i: number) => `${x.kind}-${x.id}-${i}`}
               getItemType={(x: MusicItem) => x.kind}
@@ -222,16 +227,9 @@ export function SearchScreen() {
         </>
       ) : (
         <Animated.ScrollView onScroll={onScroll} scrollEventThrottle={16} keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.list, { paddingTop: top, paddingBottom: floatInset }]} showsVerticalScrollIndicator={false}>
-          {recent.length ? (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} keyboardShouldPersistTaps="handled" contentContainerStyle={styles.chips}>
-              {recent.slice(0, 6).map((r) => (
-                <Chip key={r} label={r} onPress={() => submit(r)} />
-              ))}
-            </ScrollView>
-          ) : null}
           <View style={[styles.moods, styles.moodsTop]}>
             {(moods.data ?? []).map((m) => (
-              <MoodTile key={m.title} mood={m} onPress={() => (m.params ? router.push({ pathname: '/mood', params: { params: m.params, title: m.title } }) : submit(`${m.title} music`))} />
+              <MoodTile key={m.title} mood={m} onPress={() => (m.params ? go({ pathname: '/mood', params: { params: m.params, title: m.title } }) : submit(`${m.title} music`))} />
             ))}
           </View>
         </Animated.ScrollView>
@@ -242,6 +240,8 @@ export function SearchScreen() {
         scrollY={scrollY}
         left={<AvatarMenu />}
         right={<MicButton voice={voice} />}
+        // The header draws above the suggestions, so its chips step aside (keeping their room) while those are open.
+        chips={chipRow ? <View style={cardShown && styles.chipsHidden} pointerEvents={cardShown ? 'none' : 'auto'}>{chipRow}</View> : null}
         bar={
           <View ref={fieldRef as never} collapsable={false} style={[styles.inputWrap, cardShown && styles.inputWrapOpen]}>
                   <Icon name="magnifyingglass" size={18} tintColor={theme.colors.textSecondary} />
@@ -294,12 +294,10 @@ function MicButton({ voice }: { voice: ReturnType<typeof useVoiceSearch> }) {
 
 function TopResult({ item, onOpen }: { item: MusicItem; onOpen: () => void }) {
   return (
-    <Pressable
+    <Touch
       style={styles.top}
       onPress={() => (onOpen(), item.kind === 'track' ? playSong([item], 0, { source: 'search' }) : openItem(item))}
       onLongPress={() => itemSheet(item)}
-      delayLongPress={350}
-      accessibilityRole="button"
       accessibilityLabel={`Top result ${itemTitle(item)}`}>
       <View style={styles.topHead}>
         <Artwork art={item.artwork} size={88} round={item.kind === 'artist'} />
@@ -311,7 +309,7 @@ function TopResult({ item, onOpen }: { item: MusicItem; onOpen: () => void }) {
       <Text style={styles.topSub} numberOfLines={1}>
         {itemSubtitle(item)}
       </Text>
-    </Pressable>
+    </Touch>
   );
 }
 
@@ -336,8 +334,8 @@ const styles = StyleSheet.create((theme) => ({
   inputWrap: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, marginHorizontal: theme.spacing.lg, paddingHorizontal: theme.spacing.lg, height: 48, borderRadius: theme.radii.full, backgroundColor: '#363636', borderWidth: 1, borderColor: 'rgba(255,255,255,0.12)' },
   input: { flex: 1, color: theme.colors.text, ...theme.typography.bodyLarge },
   inputWrapOpen: { backgroundColor: 'transparent', borderColor: 'transparent' },
+  chipsHidden: { opacity: 0 },
   list: { paddingBottom: theme.spacing.xl },
-  chips: { paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xs, paddingBottom: theme.spacing.xs, gap: theme.spacing.sm },
   recentHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xs, paddingBottom: theme.spacing.xs },
   recentTitle: { color: theme.colors.text, ...theme.typography.heading },
   clear: { color: theme.colors.textSecondary, ...theme.typography.body },

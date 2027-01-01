@@ -11,7 +11,7 @@ import { stripCreditsPlain, stripCreditsSynced } from './credits';
 import { lyricsFromLrcFile } from './fileLyrics';
 import { fitsDuration, toPlain } from './fit';
 import { isDevanagari, looksDevanagari } from './script';
-import type { Lyrics, LyricsProvider, ProviderId } from './types';
+import type { Lyrics, LyricsLookup, LyricsProvider, ProviderId } from './types';
 
 export const PROVIDERS: Record<ProviderId, LyricsProvider> = { lrclib, lrcred, netease, ytmusic };
 
@@ -67,7 +67,10 @@ let sidecarReader: ((id: string) => string | undefined) | undefined;
 export const setLyricsSidecar = (fn: ((id: string) => string | undefined) | undefined) => void (sidecarReader = fn);
 const defaults: Deps = { providers: PROVIDERS, sources: lyricsSources, now: Date.now, read: (k) => getJson<CacheEntry>(k), write: setJson, sidecar: (id) => sidecarReader?.(id) };
 
-const inflight = new Map<string, Promise<Lyrics | null>>();
+const found = (lyrics: Lyrics | null): LyricsLookup => (lyrics ? { status: 'ready', lyrics } : { status: 'none', lyrics: null });
+const FAILED: LyricsLookup = { status: 'failed', lyrics: null };
+
+const inflight = new Map<string, Promise<LyricsLookup>>();
 
 /** Providers to try, in the user's order, skipping disabled ones. */
 export const activeProviders = (sources: SourceSetting[], providers: Record<string, LyricsProvider>) =>
@@ -78,26 +81,29 @@ export const activeProviders = (sources: SourceSetting[], providers: Record<stri
  * Synced lyrics win: if an earlier provider only had plain text, later ones are tried for synced and the plain
  * result is kept as the fallback.
  */
-export function getLyrics(track: Track, deps: Deps = defaults): Promise<Lyrics | null> {
+export const getLyrics = (track: Track, deps: Deps = defaults): Promise<Lyrics | null> => lookupLyrics(track, deps).then((r) => r.lyrics);
+
+/** `getLyrics`, and when there are none: whether the song has none or they could not be looked up. Never rejects. */
+export function lookupLyrics(track: Track, deps: Deps = defaults): Promise<LyricsLookup> {
   // A .lrc file next to a song from this iPhone wins over every source (and is read each time, so editing it takes effect).
   const file = isLocalId(track.id) ? deps.sidecar?.(track.id) : undefined;
   const own = file ? lyricsFromLrcFile(file) : null;
-  if (own) return Promise.resolve(own);
+  if (own) return Promise.resolve(found(own));
   const hit = deps.read(key(track.id));
-  if (hit && deps.now() - hit.at < (hit.data ? FOUND_TTL : MISS_TTL)) return Promise.resolve(hit.data);
+  if (hit && deps.now() - hit.at < (hit.data ? FOUND_TTL : MISS_TTL)) return Promise.resolve(found(hit.data));
   let p = inflight.get(track.id);
   if (!p) {
-    p = fetchLyrics(track, deps).finally(() => inflight.delete(track.id));
+    p = fetchLyrics(track, deps).catch(() => FAILED).finally(() => inflight.delete(track.id));
     inflight.set(track.id, p);
   }
   // Expired but still on the device: used whenever a fresh lookup brings nothing back (offline, a provider down), so a
   // saved song keeps its lyrics however long the phone stays offline.
   const old = hit?.data;
-  return old ? p.then((r) => r ?? old, () => old) : p;
+  return old ? p.then((r) => (r.lyrics ? r : found(old))) : p;
 }
 
 /** Each provider gets 8 s, the whole lookup 25 s; a provider that times out is skipped (and the miss is not cached). */
-export async function fetchLyrics(track: Track, deps: Deps): Promise<Lyrics | null> {
+async function fetchLyrics(track: Track, deps: Deps): Promise<LyricsLookup> {
   const overall = new AbortController();
   const timer = setTimeout(() => overall.abort(), deps.overallTimeoutMs ?? OVERALL_TIMEOUT_MS);
   try {
@@ -165,13 +171,15 @@ async function runGroup(group: LyricsProvider[], track: Track, deps: Deps, overa
   return done.filter((x): x is Outcome => !!x);
 }
 
-async function fetchWith(track: Track, deps: Deps, overall: AbortSignal): Promise<Lyrics | null> {
+async function fetchWith(track: Track, deps: Deps, overall: AbortSignal): Promise<LyricsLookup> {
   let plainOnly: Lyrics | null = null;
   let wrongVersion: Lyrics | null = null; // synced, but timed for a different-length recording
   let latinSynced: Lyrics | null = null; // synced, in Latin letters, for a Devanagari track: kept while a Devanagari one is looked for
   let failed = false;
   const wantsDev = looksDevanagari(track);
-  for (const group of planGroups(activeProviders(deps.sources(), deps.providers))) {
+  const providers = activeProviders(deps.sources(), deps.providers);
+  if (!providers.length) return found(null); // every source is switched off: not remembered, so switching one on works at once
+  for (const group of planGroups(providers)) {
     const outcomes = await runGroup(group, track, deps, overall);
     const synced: Lyrics[] = [];
     for (const o of outcomes) {
@@ -190,17 +198,17 @@ async function fetchWith(track: Track, deps: Deps, overall: AbortSignal): Promis
   }
   if (latinSynced) return finish(track, deps, latinSynced);
   // Don't cache a miss caused by network errors; retry next time.
-  if (!plainOnly && !wrongVersion && failed) return null;
+  if (!plainOnly && !wrongVersion && failed) return FAILED;
   return finish(track, deps, plainOnly ?? (wrongVersion ? toPlain(wrongVersion) : null));
 }
 
-function finish(track: Track, deps: Deps, data: Lyrics | null): Lyrics | null {
+function finish(track: Track, deps: Deps, data: Lyrics | null): LyricsLookup {
   deps.write(key(track.id), { at: deps.now(), data });
   log('lyrics', `${track.id} -> ${data ? `${data.source} ${data.synced ? 'synced' : 'plain'}` : 'not found'}`);
-  return data;
+  return found(data);
 }
 
 /** Warms the cache; errors are swallowed. */
 export function prefetchLyrics(track: Track | undefined): void {
-  if (track) void getLyrics(track).catch(() => {});
+  if (track) void lookupLyrics(track);
 }

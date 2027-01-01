@@ -20,7 +20,7 @@ export function videoChip(videoId: string | null | undefined, kind: WireVideoKin
 
 export function lyricsChip(l: WireLyrics | undefined): LyricsChip {
   if (!l || l.kind === 'loading') return { icon: 'none', label: 'Lyrics', spinner: true, dim: true };
-  if (l.kind === 'none') return { icon: 'none', label: 'No lyrics', spinner: false, dim: true };
+  if (l.kind === 'none') return { icon: 'none', label: l.failed ? "Couldn't check lyrics" : 'No lyrics', spinner: false, dim: true };
   if (l.hidden) return { icon: 'hidden', label: 'Lyrics hidden', spinner: false, dim: true };
   if (l.kind === 'plain') return { icon: 'plain', label: 'Not synced', spinner: false, dim: false };
   if (l.uncertain || l.offsetMs) return { icon: l.uncertain && !l.offsetMs ? 'unsure' : 'synced', label: syncLabel(l.offsetMs), spinner: false, dim: false };

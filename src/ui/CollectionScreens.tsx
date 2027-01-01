@@ -1,7 +1,6 @@
 import { useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { Pressable, Share, Text, View } from 'react-native';
-import { Icon } from './Icon';
+import { Share, Text, View } from 'react-native';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -15,11 +14,12 @@ import { useAlbum, usePlaylist } from '../youtube/queries';
 import { Artwork } from './Artwork';
 import { CollectionDownloadButton } from './DownloadButton';
 import { useArtworkColor } from './artworkColor';
-import { IconButton, PlayButton } from './Controls';
+import { IconButton, Pill, PlayButton } from './Controls';
 import { tap } from './haptic';
 import { Header, Screen, TintedBackground, useScreenTop } from './Layout';
 import { usePalette } from './palette/store';
 import { LikedTile } from './LikedTile';
+import { previewOf } from './preview';
 import { removeCollectionDownload } from './removeCollectionDownload';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { ErrorState, Skeleton } from './States';
@@ -40,21 +40,39 @@ function useAutoPlay(tracks: Track[], source: string) {
   }, [play, tracks.length > 0]);
 }
 
-function Loading({ error, onRetry }: { error?: boolean; onRetry?: () => void }) {
+/** The page before its songs are here: the cover and name of the card that was tapped, in the places they will stay, over placeholder rows. */
+function Loading({ kind, id, error, onRetry }: { kind: 'album' | 'playlist'; id: string; error?: boolean; onRetry?: () => void }) {
   const scrollY = useScrollY().scrollY;
+  const known = previewOf(kind, id);
+  const tint = useArtworkColor(pickArtwork(known?.art ?? [], 200));
   const topInset = useScreenTop('header');
   return (
-    <Screen top="header">
+    <Screen top="header" mini>
       <Header title="" scrollY={scrollY} back />
       {error ? (
         <View style={styles.center}>
           <ErrorState message="Could not load" onRetry={onRetry} />
         </View>
       ) : (
-        <View style={[styles.skel, { paddingTop: topInset + 16 }]}>
-          <Skeleton width={220} height={220} style={styles.skelArt} />
-          <Skeleton width="60%" height={26} />
-          <Skeleton width="40%" height={14} />
+        <View>
+          {known ? <TintedBackground color={tint} height={420} /> : null}
+          <View style={[styles.hero, { paddingTop: topInset + layout.heroGap }]} accessibilityLabel={known ? `Loading ${known.title}` : 'Loading'}>
+            <View style={styles.heroArt}>{known?.art.length ? <Artwork art={known.art} size={220} style={styles.shadow} /> : <Skeleton width={220} height={220} />}</View>
+            <Text style={styles.overline}>{kind === 'album' ? 'ALBUM' : 'PLAYLIST'}</Text>
+            {known ? <Text style={styles.title} numberOfLines={3}>{known.title}</Text> : <Skeleton width="60%" height={30} />}
+            <Skeleton width="45%" height={14} style={styles.skelLine} />
+          </View>
+          <View style={styles.skelRows}>
+            {[0, 1, 2, 3].map((i) => (
+              <View key={i} style={styles.skelRow}>
+                <Skeleton width={48} height={48} />
+                <View style={styles.skelText}>
+                  <Skeleton width="65%" height={14} />
+                  <Skeleton width="40%" height={12} />
+                </View>
+              </View>
+            ))}
+          </View>
         </View>
       )}
     </Screen>
@@ -148,7 +166,7 @@ function CollectionScreen(p: CollectionProps) {
                   {single ? <IconButton name={singleLiked ? 'heart.fill' : 'heart'} size={24} active={singleLiked} label={singleLiked ? 'Remove from Liked Songs' : 'Add to Liked Songs'} onPress={() => likeSong(single)} /> : null}
                   {p.save && (!single || saved) ? <IconButton name={saved ? 'checkmark.circle.fill' : 'plus.circle'} size={24} active={saved} label={saved ? 'Remove from library' : 'Save to library'} onPress={() => toggleSaved(p.save!)} /> : null}
                 </View>
-                <PlayButton size={64} onPress={playAll} label="Play" fill={palette.accent} iconColor={palette.onAccent} />
+                <PlayButton size={56} onPress={playAll} label="Play" fill={palette.accent} iconColor={palette.onAccent} />
               </View>
               <View style={styles.pills}>
                 <CollectionDownloadButton
@@ -160,14 +178,8 @@ function CollectionScreen(p: CollectionProps) {
                   onRemove={() => removeCollectionDownload(p.group, p.tracks)}
                   onRetry={() => p.tracks.forEach((t) => retryDownload(t.id))}
                 />
-                <Pressable style={styles.pill} onPress={() => (tap(), setSort(sort === 'default' ? 'title' : sort === 'title' ? 'artist' : 'default'))} accessibilityRole="button" accessibilityLabel={`Sort: ${sort}`}>
-                  <Icon name="arrow.up.arrow.down" size={14} weight="semibold" tintColor="#fff" />
-                  <Text style={styles.pillText}>{sort === 'default' ? 'Sort' : sort === 'title' ? 'By title' : 'By artist'}</Text>
-                </Pressable>
-                <Pressable style={styles.pill} onPress={() => p.link && void Share.share({ message: p.link })} accessibilityRole="button" accessibilityLabel="Share">
-                  <Icon name="square.and.arrow.up" size={14} weight="semibold" tintColor="#fff" />
-                  <Text style={styles.pillText}>Share</Text>
-                </Pressable>
+                <Pill clear icon="arrow.up.arrow.down" label={sort === 'default' ? 'Sort' : sort === 'title' ? 'By title' : 'By artist'} a11y={`Sort: ${sort}`} onPress={() => (tap(), setSort(sort === 'default' ? 'title' : sort === 'title' ? 'artist' : 'default'))} />
+                <Pill clear icon="square.and.arrow.up" label="Share" onPress={() => p.link && void Share.share({ message: p.link })} />
               </View>
             </View>
           </View>
@@ -192,7 +204,7 @@ export function AlbumScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data, isError, refetch } = useAlbum(id);
   useAutoPlay(data?.tracks ?? [], `album:${id}`);
-  if (!data) return <Loading error={isError} onRetry={() => void refetch()} />;
+  if (!data) return <Loading kind="album" id={id} error={isError} onRetry={() => void refetch()} />;
   const { album, tracks } = data;
   return (
     <CollectionScreen
@@ -214,7 +226,7 @@ export function PlaylistScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { playlist, tracks, isError, hasNextPage, fetchNextPage, isFetchingNextPage, refetch, countText } = usePlaylist(id);
   useAutoPlay(tracks, `playlist:${id}`);
-  if (!playlist) return <Loading error={isError} onRetry={() => void refetch()} />;
+  if (!playlist) return <Loading kind="playlist" id={id} error={isError} onRetry={() => void refetch()} />;
   return (
     <CollectionScreen
       title={playlist.title}
@@ -253,18 +265,18 @@ export { ArtistScreen } from './ArtistScreen';
 
 const styles = StyleSheet.create((theme) => ({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  skel: { flex: 1, alignItems: 'center', gap: theme.spacing.md },
-  skelArt: { marginBottom: theme.spacing.lg },
+  skelLine: { marginTop: theme.spacing.xs },
+  skelRows: { paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.xxl, gap: theme.spacing.lg },
+  skelRow: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md },
+  skelText: { flex: 1, gap: theme.spacing.sm },
   listContent: { paddingBottom: theme.spacing.xl },
   hero: { alignItems: 'flex-start', paddingHorizontal: theme.spacing.lg, gap: theme.spacing.xs },
   heroArt: { alignSelf: 'center', marginBottom: theme.spacing.lg },
   shadow: { borderRadius: 4 },
   overline: { color: theme.colors.textSecondary, ...theme.typography.caption, letterSpacing: 1.2, marginTop: theme.spacing.sm },
-  title: { color: theme.colors.text, ...theme.typography.display, fontSize: 32, lineHeight: 38 },
+  title: { color: theme.colors.text, ...theme.typography.display },
   sub: { color: theme.colors.textSecondary, ...theme.typography.body },
-  pills: { flexDirection: 'row', gap: theme.spacing.sm, marginTop: theme.spacing.md, marginBottom: theme.spacing.sm },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)' },
-  pillText: { color: '#fff', ...theme.typography.heading, fontSize: 14, lineHeight: 18 },
+  pills: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, marginTop: theme.spacing.md, marginBottom: theme.spacing.sm },
   meta: { color: theme.colors.textSecondary, ...theme.typography.body },
   actions: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: theme.spacing.md },
   actionsLeft: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.xl },

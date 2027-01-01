@@ -1,6 +1,5 @@
-import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Pressable, ScrollView, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import Animated, { Extrapolation, interpolate, useAnimatedStyle } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -19,7 +18,7 @@ import type { Album, Artist, Shelf as ShelfModel } from '../youtube/models';
 import { deviceRegion, useArtistSongs, useExplore, useHome, useHomeMore, useMoodPage, useMoods, useYtHistory } from '../youtube/queries';
 import { queryClient } from '../youtube/queryClient';
 import { AvatarMenu, HistoryButton } from './AvatarMenu';
-import { Chip } from './Controls';
+import { Chip, ChipDivider, ChipRow } from './Controls';
 import { useFloatingInset } from './floating';
 import { isOfflineRow, OfflineRowView, offlineRows, type OfflineRow } from './home/OfflineHome';
 import { MoodBlockView } from './home/mood';
@@ -33,6 +32,7 @@ import { tileColor } from './palette/tiles';
 import { AnimatedFlashList, useScrollY, type ScrollTarget } from './scroll';
 import { Shelf } from './Shelf';
 import { EmptyState, ErrorState } from './States';
+import { go } from './nav';
 
 export function greeting(hour = new Date().getHours()): string {
   if (hour < 5) return 'Good night';
@@ -223,15 +223,15 @@ export function HomeScreen() {
         right={<HistoryButton />}
         bar={
           offline ? undefined : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            <ChipRow>
               <Chip label="For you" selected={tab === 'foryou'} onPress={() => pick('foryou')} />
               <Chip label="Discover" selected={tab === 'discover'} onPress={() => pick('discover')} />
-              {moods.length ? <View style={styles.divider} /> : null}
+              {moods.length ? <ChipDivider /> : null}
               {moods.map((m) => {
                 const on = mood?.title === m.title;
                 return <Chip key={m.title} label={m.title} selected={on} onPress={() => pick(on ? 'foryou' : m)} />;
               })}
-            </ScrollView>
+            </ChipRow>
           )
         }
       />
@@ -241,7 +241,7 @@ export function HomeScreen() {
 
 function Banner() {
   return (
-    <Pressable style={[styles.banner, styles.bannerWarn]} onPress={() => router.push('/signin')} accessibilityRole="button" accessibilityLabel="Session expired, sign in again">
+    <Pressable style={[styles.banner, styles.bannerWarn]} onPress={() => go('/signin')} accessibilityRole="button" accessibilityLabel="Session expired, sign in again">
       <Text style={styles.bannerTitle}>Session expired, sign in again</Text>
       <Text style={styles.bannerBody}>Showing the anonymous Home. Tap to sign in.</Text>
     </Pressable>
@@ -249,8 +249,6 @@ function Banner() {
 }
 
 const styles = StyleSheet.create((theme) => ({
-  chips: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, paddingHorizontal: theme.spacing.lg },
-  divider: { width: 1, height: 20, backgroundColor: '#4A4A4A' },
   banner: { marginHorizontal: theme.spacing.lg, marginBottom: theme.spacing.md, padding: theme.spacing.lg, borderRadius: theme.radii.lg, backgroundColor: theme.colors.surfaceElevated, gap: 2 },
   bannerWarn: { borderWidth: 1, borderColor: theme.colors.error },
   bannerTitle: { color: theme.colors.text, ...theme.typography.heading },

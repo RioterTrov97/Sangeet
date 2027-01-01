@@ -1,15 +1,21 @@
 import { matchSongs } from '../carplay/search';
+import { quickPicks } from '../carplay/templates';
 import { downloadedTracks } from '../downloads/manager';
 import { isOffline } from '../downloads/net';
+import { localTracks } from '../local';
 import { libraryState, localPlaylistTracks } from '../library/store';
 import { addToQueue, fillRadio, playNext, playTracks } from '../player';
 import { getHistory } from '../player/history';
-import { playerState } from '../player/store';
+import { remoteRoute } from '../player/remoteFlag';
+import { playTracksLocal, resumePlayback, togglePlay } from '../player/queue';
+import { playerState, usePlayerStore } from '../player/store';
 import { log, logWarn } from '../util/log';
-import { getAlbum, getArtist, getMoodPage, getMoods, getPlaylist, search } from '../youtube/api';
-import type { MusicItem, Track } from '../youtube/models';
+import { getAlbum, getArtist, getHome, getMoodPage, getMoods, getPlaylist, search } from '../youtube/api';
+import type { MusicItem, Shelf, Track } from '../youtube/models';
+import { queryClient, restoreQueryCache } from '../youtube/queryClient';
 import { bestPlaylist, mapIntent, resultFor, similarity, type PlaylistRef, type QueueMode, type SiriAction, type SiriContext, type SiriIntentInput, type SiriResultCode } from './mapIntent';
 import { createSiriRequests } from './requests';
+import { createShortcuts, isShortcut } from './shortcuts';
 
 /** Searches are remembered so CarPlay can offer "Recent searches". Set by the search screen. */
 export function siriContext(): SiriContext {
@@ -115,11 +121,48 @@ const requests = createSiriRequests({
   play: async (t, mode) => void (await begin([t], mode, false)),
 });
 
-/** Answers Siri's iOS 27 search and play requests; null tells Siri it failed. */
+const isPlaying = () => !remoteRoute.handlers && ['playing', 'buffering'].includes(playerState().status);
+const savedSongs = () => [...downloadedTracks(), ...localTracks()];
+
+/** The music is really heard: until then iOS may suspend an app it started only for a shortcut. */
+const START_TIMEOUT_MS = 15_000;
+const musicStarted = () =>
+  new Promise<boolean>((resolve) => {
+    if (playerState().status === 'playing') return resolve(true);
+    const done = (ok: boolean) => {
+      clearTimeout(timer);
+      stop();
+      resolve(ok);
+    };
+    const timer = setTimeout(() => done(false), START_TIMEOUT_MS);
+    const stop = usePlayerStore.subscribe((s) => s.status === 'playing' && done(true));
+  });
+
+// Always on this phone, as in CarPlay, also when it was last a remote for the TV.
+const shortcuts = createShortcuts({
+  isPlaying,
+  isOffline,
+  resume: resumePlayback,
+  pause: async () => {
+    if (isPlaying()) await togglePlay();
+  },
+  liked: () => libraryState().liked,
+  saved: savedSongs,
+  quickPicks: async () => {
+    await restoreQueryCache();
+    const shelves = await queryClient.fetchQuery<Shelf[]>({ queryKey: ['yt', 'home'], queryFn: getHome, staleTime: 24 * 3600_000 });
+    return quickPicks(shelves)?.tracks ?? [];
+  },
+  known: (id) => [...savedSongs(), ...libraryState().liked, ...getHistory()].find((t) => t.id === id),
+  play: (tracks, { name, shuffle }) => playTracksLocal(tracks, 0, { source: 'siri', sourceName: name, shuffle }),
+  started: musicStarted,
+});
+
+/** Answers Siri's iOS 27 search and play requests, and the Shortcuts actions; null means it failed. */
 export async function answerSiriRequest(kind: string, payload: string): Promise<string | null> {
   try {
-    const json = await requests(kind, payload);
-    log('siri', `request ${kind} ok`);
+    const json = isShortcut(kind) ? await shortcuts(kind, payload) : await requests(kind, payload);
+    log('siri', `request ${kind} ${json.startsWith('{"error"') ? json : 'ok'}`);
     return json;
   } catch (e) {
     logWarn('siri', `request ${kind} failed`, e instanceof Error ? e.message : e);

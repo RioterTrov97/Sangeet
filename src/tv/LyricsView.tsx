@@ -7,10 +7,11 @@ import { onTvKey, setCapturedKeys, type DpadKey } from '../../modules/tv-keys';
 import { AUTO_PAUSE_MS, autoScroll, correctionFor, getCorrection, setCorrection } from '../lyrics/autoScroll';
 import { usePlaybackClock } from '../lyrics/clock';
 import { findActive, LOOKAHEAD_MS } from '../lyrics/clockMath';
-
+import { musicDot, type MusicPart } from '../lyrics/music';
 import { syncLabel, syncVisible, type LyricsSync } from '../lyrics/syncAdjust';
 import { useSyncReveal } from '../lyrics/syncReveal';
-import type { LrcLine } from '../lyrics/types';
+import type { LrcLine, LyricsStatus } from '../lyrics/types';
+import { useLyricRows, useMusicLeft } from '../lyrics/useMusic';
 import { usePlayerStore } from '../player/store';
 import { markActivity } from './activity';
 import { Icon } from './icons';
@@ -49,28 +50,31 @@ function Line({ text, i, activeSV, v, onLayout }: { text: string; i: number; act
   );
 }
 
-/** The intro indicator shows only when the first cue is at least this far in (a shorter wait is not worth a distraction). */
-const INTRO_MIN_S = 2.5;
-
-/** One of the three intro dots: fills (brighter, a little larger) as the clock approaches the first cue; gone once the first line is active. */
-function IntroDot({ i, firstTime, clock, offsetSV, activeSV }: { i: number; firstTime: number; clock: SharedValue<number>; offsetSV: SharedValue<number>; activeSV: SharedValue<number> }) {
-  const style = useAnimatedStyle(() => {
-    const p = Math.min(1, Math.max(0, (clock.value + offsetSV.value / 1000) / firstTime));
-    const fill = Math.min(1, Math.max(0, p * 3 - i));
-    return { opacity: activeSV.value >= 0 ? withTiming(0, { duration: FADE_MS }) : 0.22 + 0.78 * fill, transform: [{ scale: 0.8 + 0.4 * fill }] };
-  });
-  return <Animated.View style={[st.dot, style]} />;
+/** A part without singing, as a row of its own: three dots fill up and the seconds count down to the next words. */
+function MusicRow({ part, i, activeSV, clock, offsetSV, v, onLayout }: { part: MusicPart; i: number; activeSV: SharedValue<number>; clock: SharedValue<number>; offsetSV: SharedValue<number>; v: LyricsVariant; onLayout: (y: number, h: number) => void }) {
+  const z = SIZES[v];
+  const left = useMusicLeft(part, clock, offsetSV);
+  const style = useAnimatedStyle(() => ({ opacity: withTiming(lineOpacity(i, activeSV.value), { duration: FADE_MS }) }));
+  // Breathes with the clock, so it rests while the song is paused.
+  const dots = useAnimatedStyle(() => ({ transform: [{ scale: activeSV.value === i ? 1 + 0.08 * Math.sin(clock.value * 2) : 1 }] }));
+  return (
+    <Animated.View onLayout={(e) => onLayout(e.nativeEvent.layout.y, e.nativeEvent.layout.height)} style={[st.music, { height: z.line + z.gap }, v === 'overlay' && { justifyContent: 'flex-start' }, style]}>
+      <Animated.View style={[st.dots, dots]}>
+        {[0, 1, 2].map((d) => (
+          <MusicDot key={d} i={d} part={part} clock={clock} offsetSV={offsetSV} />
+        ))}
+      </Animated.View>
+      <Text style={[st.seconds, { fontSize: z.font, lineHeight: z.line }, v === 'overlay' && st.lineOverlay]}>{left}</Text>
+    </Animated.View>
+  );
 }
 
-/** Three dots above the first line that fill up as the first cue approaches (Apple Music style). */
-function IntroDots({ top, left, ...rest }: { firstTime: number; clock: SharedValue<number>; offsetSV: SharedValue<number>; activeSV: SharedValue<number>; top: number; left: boolean }) {
-  return (
-    <View pointerEvents="none" style={[st.dots, { top }, left ? { left: 0 } : { left: 0, right: 0, justifyContent: 'center' }]}>
-      {[0, 1, 2].map((i) => (
-        <IntroDot key={i} i={i} {...rest} />
-      ))}
-    </View>
-  );
+function MusicDot({ i, part, clock, offsetSV }: { i: number; part: MusicPart; clock: SharedValue<number>; offsetSV: SharedValue<number> }) {
+  const style = useAnimatedStyle(() => {
+    const fill = musicDot(part, clock.value + offsetSV.value / 1000, i);
+    return { opacity: 0.22 + 0.78 * fill, transform: [{ scale: 0.8 + 0.4 * fill }] };
+  });
+  return <Animated.View style={[st.dot, style]} />;
 }
 
 /**
@@ -108,9 +112,10 @@ function SyncHint({ sync }: { sync: LyricsSync }) {
  * Synced lyrics: the active line is big and bright in a fixed spot, the rest scroll past dimmed. The clock, the active
  * line, the list position and every highlight run on the UI thread (Reanimated) - no React state changes while playing.
  * The first line is on the anchor from the very first frame (the list is measured while invisible, then faded in), with
- * dimmed first line and filling dots during the intro; the last line can reach the anchor too (the list is translated, not scrolled).
+ * the countdown row during the intro; the last line can reach the anchor too (the list is translated, not scrolled).
  */
-function SyncedLines({ synced, offsetMs, variant, sync }: { synced: LrcLine[]; offsetMs: number; variant: LyricsVariant; sync?: LyricsSync }) {
+function SyncedLines({ synced: sung, offsetMs, variant, sync }: { synced: LrcLine[]; offsetMs: number; variant: LyricsVariant; sync?: LyricsSync }) {
+  const synced = useLyricRows(sung, offsetMs);
   const clock = usePlaybackClock();
   const times = useMemo(() => synced.map((l) => l.time), [synced]);
   const activeSV = useSharedValue(-1);
@@ -119,7 +124,6 @@ function SyncedLines({ synced, offsetMs, variant, sync }: { synced: LrcLine[]; o
   const ty = useSharedValue(0);
   const shown = useSharedValue(0);
   const offsetSV = useSharedValue(offsetMs + LOOKAHEAD_MS);
-  const [dotsTop, setDotsTop] = useState<number | undefined>(undefined);
   const visible = syncVisible(sync);
   useEffect(() => void (offsetSV.value = offsetMs + LOOKAHEAD_MS), [offsetMs, offsetSV]);
   const target = (idx: number): number => {
@@ -150,8 +154,6 @@ function SyncedLines({ synced, offsetMs, variant, sync }: { synced: LrcLine[]; o
     cancelAnimation(ty);
     const g = ys.current[Math.max(0, idx)];
     ty.value = g ? height.current * ANCHOR - (g.y + g.h / 2) : 0;
-    const f = ys.current[0];
-    if (f) setDotsTop(f.y - 44);
     shown.value = withTiming(1, { duration: 160 });
   };
   const schedule = () => {
@@ -167,23 +169,16 @@ function SyncedLines({ synced, offsetMs, variant, sync }: { synced: LrcLine[]; o
         if (measured.current >= synced.length) schedule();
       }}>
       <Animated.View style={list}>
-        {synced.map((l, i) => (
-          <Line
-            key={i}
-            text={l.text}
-            i={i}
-            activeSV={activeSV}
-            v={variant}
-            onLayout={(y, h) => {
-              if (!ys.current[i]) measured.current++;
-              ys.current[i] = { y, h };
-              // Every line reports its layout when the lyrics mount; publishing the whole table per line is quadratic
-              // (and each copy crosses to the UI thread), so publish once per batch.
-              schedule();
-            }}
-          />
-        ))}
-        {dotsTop !== undefined && times[0] >= INTRO_MIN_S ? <IntroDots firstTime={times[0]} clock={clock} offsetSV={offsetSV} activeSV={activeSV} top={dotsTop} left={variant === 'overlay'} /> : null}
+        {synced.map((l, i) => {
+          const onLayout = (y: number, h: number) => {
+            if (!ys.current[i]) measured.current++;
+            ys.current[i] = { y, h };
+            // Every line reports its layout when the lyrics mount; publishing the whole table per line is quadratic
+            // (and each copy crosses to the UI thread), so publish once per batch.
+            schedule();
+          };
+          return l.music ? <MusicRow key={i} part={l.music} i={i} activeSV={activeSV} clock={clock} offsetSV={offsetSV} v={variant} onLayout={onLayout} /> : <Line key={i} text={l.text} i={i} activeSV={activeSV} v={variant} onLayout={onLayout} />;
+        })}
       </Animated.View>
       {visible && sync ? <SyncHint sync={sync} /> : null}
     </View>
@@ -308,9 +303,9 @@ function PlainLyrics({ plain, trackId, variant, idle, onActivity, scrollRef }: {
   );
 }
 
-export function LyricsView({ synced, plain, trackId, status, offsetMs, variant, sync, idle = false, onActivity, scrollRef }: { synced: LrcLine[]; plain?: string; trackId?: string; status: 'loading' | 'ready' | 'none'; offsetMs: number; variant: LyricsVariant; /** The sync hint (caption + arrows): shown while the timing is a guess or after an adjustment. */ sync?: LyricsSync; idle?: boolean; onActivity?: () => void; scrollRef?: React.RefObject<PlainScroller | null> }) {
+export function LyricsView({ synced, plain, trackId, status, offsetMs, variant, sync, idle = false, onActivity, scrollRef }: { synced: LrcLine[]; plain?: string; trackId?: string; status: LyricsStatus; offsetMs: number; variant: LyricsVariant; /** The sync hint (caption + arrows): shown while the timing is a guess or after an adjustment. */ sync?: LyricsSync; idle?: boolean; onActivity?: () => void; scrollRef?: React.RefObject<PlainScroller | null> }) {
   if (status === 'loading') return <Text style={st.msg}>Looking for lyrics...</Text>;
-  if (!synced.length && !plain) return <Text style={st.msg}>No lyrics found for this song.</Text>;
+  if (!synced.length && !plain) return <Text style={st.msg}>{status === 'failed' ? "Couldn't check for lyrics." : 'No lyrics found for this song.'}</Text>;
   if (!synced.length) return <PlainLyrics plain={plain!} trackId={trackId} variant={variant} idle={idle} onActivity={onActivity} scrollRef={scrollRef} />;
   return <SyncedLines key={`${synced.length}:${synced[0].time}:${synced[0].text}`} synced={synced} offsetMs={offsetMs} variant={variant} sync={sync} />;
 }
@@ -323,7 +318,10 @@ const st = StyleSheet.create({
   unsynced: { color: 'rgba(255,255,255,0.6)', fontFamily: tv.font.bold, fontSize: 18, letterSpacing: 1, textTransform: 'uppercase', textAlign: 'center', paddingTop: 6 },
   plainLeft: { textAlign: 'left', textShadowColor: 'rgba(0,0,0,0.6)', textShadowRadius: 8 },
   chev: { position: 'absolute', left: 0, right: 0, alignItems: 'center' },
-  dots: { position: 'absolute', flexDirection: 'row', gap: 12, height: 20, alignItems: 'center' },
+  music: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 22 },
+  // A lyric line's type, dimmer so the count does not compete with the words (same opacity as src/ui/LyricsView.tsx).
+  seconds: { color: '#fff', fontFamily: tv.font.extraBold, fontVariant: ['tabular-nums'], opacity: 0.5 },
+  dots: { flexDirection: 'row', gap: 12, alignItems: 'center' },
   dot: { width: 14, height: 14, borderRadius: 7, backgroundColor: '#fff' },
   hintTop: { position: 'absolute', top: 0, left: 0, right: 0, alignItems: 'center' },
   msg: { color: 'rgba(255,255,255,0.7)', fontFamily: tv.font.medium, fontSize: 26, textAlign: 'center', marginTop: 40 },

@@ -1,4 +1,4 @@
-import { endedEarly, MAX_RECOVER_ATTEMPTS, RecoverGuard, START_RETRY_MS, StartRetry } from './recover';
+import { endedEarly, MAX_RECOVER_ATTEMPTS, RecoverGuard, START_RETRY_MS, StartRetry, retryIndex } from './recover';
 
 describe('RecoverGuard', () => {
   it('plans up to 3 resumes at the same position with growing backoff, then gives up', () => {
@@ -52,5 +52,17 @@ describe('endedEarly', () => {
     expect(endedEarly(190, 200)).toBe(false);
     expect(endedEarly(0, 0)).toBe(false);
     expect(endedEarly(0, 25)).toBe(false);
+  });
+});
+
+describe('retryIndex', () => {
+  const queue = [{ id: 'a' }, { id: 'b' }, { id: 'c' }];
+  it('reloads the failed song where it is now', () => {
+    expect(retryIndex({ queue, index: 1 }, 'b')).toBe(1);
+    expect(retryIndex({ queue: queue.slice(1), index: 0 }, 'b')).toBe(0); // an earlier song was removed
+  });
+  it('leaves a song alone that was skipped, although it is still in the queue', () => {
+    expect(retryIndex({ queue, index: 2 }, 'b')).toBe(-1);
+    expect(retryIndex({ queue: [], index: 0 }, 'b')).toBe(-1);
   });
 });

@@ -4,24 +4,24 @@ import { useEffect, useState } from 'react';
 import { FlatList, LayoutAnimation, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { playTracks } from '../../player';
 import { loadMoodArt } from '../../search/moodArt';
 import type { Mood } from '../../youtube/api';
 import type { Album, Artist, MusicItem, Track } from '../../youtube/models';
 import { useCharts } from '../../youtube/queries';
-import { itemSheet, playEntry, trackSheet } from '../actions';
+import { itemSheet, openEntryPlaying, trackSheet } from '../actions';
 import { Artwork } from '../Artwork';
 import { PlayButton } from '../Controls';
+import { tap } from '../haptic';
 import { Icon } from '../Icon';
 import { itemSubtitle, itemTitle } from '../itemText';
 import { CARD, Card, SectionTitle } from '../Layout';
 import { MoodTile } from '../MoodTile';
-import { openAlbum, openArtist, openItem } from '../nav';
+import { go, openItem } from '../nav';
 import { playSong } from '../playSong';
 import { CardRow, Shelf } from '../Shelf';
 import { Skeleton } from '../States';
+import { Touch } from '../Touch';
 import { TrackRow } from '../TrackRow';
-import { useBusy } from '../useBusy';
 import { ShelfSkeleton, SongsSkeleton, useLogOnce } from './parts';
 
 /** Discover's sections. Each has its own shape on purpose: For you is the calm tab of even rows. */
@@ -55,23 +55,20 @@ export function Spotlight({ albums, loading }: { albums: Album[]; loading: boole
 }
 
 function SpotCard({ album: a, size }: { album: Album; size: number }) {
-  const [busy, run] = useBusy();
   const artist = a.artists.map((x) => x.name).join(', ');
   return (
     <View style={[styles.spot, { width: size, height: size }]}>
-      <Pressable style={StyleSheet.absoluteFill} onPress={() => openAlbum(a.id)} onLongPress={() => itemSheet(a)} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`New ${(a.releaseType ?? 'album').toLowerCase()}: ${a.title}, ${artist}`}>
+      <Touch style={StyleSheet.absoluteFill} onPress={() => openItem(a)} onLongPress={() => itemSheet(a)} accessibilityLabel={`New ${(a.releaseType ?? 'album').toLowerCase()}: ${a.title}, ${artist}`}>
         <Artwork art={a.artwork} size={size} />
         <LinearGradient colors={['rgba(0,0,0,0)', 'rgba(0,0,0,0.82)', 'rgba(0,0,0,0.96)']} locations={[0, 0.5, 1]} style={styles.spotShade} />
-      </Pressable>
+      </Touch>
       <View style={styles.spotFoot} pointerEvents="box-none">
         <View style={styles.flex} pointerEvents="none">
           <Text style={styles.spotKind}>{`New ${(a.releaseType ?? 'album') === 'EP' ? 'EP' : (a.releaseType ?? 'album').toLowerCase()}`}</Text>
           <Text style={styles.spotTitle} numberOfLines={2}>{a.title}</Text>
           {artist ? <Text style={styles.spotSub} numberOfLines={1}>{artist}</Text> : null}
         </View>
-        <View style={busy && styles.dim}>
-          <PlayButton size={52} label={busy ? `Loading ${a.title}` : `Play ${a.title}`} onPress={() => run(() => playEntry(a))} />
-        </View>
+        <PlayButton size={52} label={`Play ${a.title}`} onPress={() => (tap(), openEntryPlaying(a))} />
       </View>
     </View>
   );
@@ -93,16 +90,16 @@ export function ChartPanel({ songs, loading }: { songs: Track[]; loading: boolea
   };
   return (
     <View>
-      <SectionTitle title="Top songs" action="Play all" onAction={() => void playTracks(songs, 0, opts)} />
+      <SectionTitle title="Top songs" action="Play all" onAction={() => playSong(songs, 0, opts)} />
       <View style={styles.panel}>
-        <Pressable style={({ pressed }) => [styles.one, pressed && styles.pressed]} onPress={() => playSong(songs, 0, opts)} onLongPress={() => trackSheet(first)} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`Number 1: ${first.title}, ${itemSubtitle(first) ?? ''}`}>
+        <Touch style={styles.one} onPress={() => playSong(songs, 0, opts)} onLongPress={() => trackSheet(first)} accessibilityLabel={`Number 1: ${first.title}, ${itemSubtitle(first) ?? ''}`}>
           <Artwork art={first.artwork} size={96} style={styles.oneArt} />
           <View style={styles.flex}>
             <Text style={styles.oneRank}>Number 1</Text>
             <Text style={styles.oneTitle} numberOfLines={2}>{first.title}</Text>
             <Text style={styles.sub} numberOfLines={1}>{itemSubtitle(first)}</Text>
           </View>
-        </Pressable>
+        </Touch>
         {rest.map((t, i) => (
           <TrackRow key={t.id} track={t} index={i + 1} showDuration={false} onPress={() => playSong(songs, i + 1, opts)} />
         ))}
@@ -125,7 +122,7 @@ export function Videos({ videos }: { videos: MusicItem[] }) {
   return (
     <View>
       <SectionTitle title="New music videos" />
-      <Pressable style={({ pressed }) => [styles.side, pressed && styles.pressed]} onPress={() => (first.kind === 'track' ? playSong([first], 0, { source: 'home-videos' }) : openItem(first))} onLongPress={() => itemSheet(first)} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${itemTitle(first)}, ${itemSubtitle(first) ?? ''}`}>
+      <Touch style={styles.side} onPress={() => (first.kind === 'track' ? playSong([first], 0, { source: 'home-videos' }) : openItem(first))} onLongPress={() => itemSheet(first)} accessibilityLabel={`${itemTitle(first)}, ${itemSubtitle(first) ?? ''}`}>
         <View>
           <Artwork art={first.artwork} size={w} wide style={styles.videoArt} />
           <View style={styles.videoPlay}>
@@ -134,7 +131,7 @@ export function Videos({ videos }: { videos: MusicItem[] }) {
         </View>
         <Text style={styles.videoTitle} numberOfLines={1}>{itemTitle(first)}</Text>
         <Text style={styles.sub} numberOfLines={1}>{itemSubtitle(first)}</Text>
-      </Pressable>
+      </Touch>
       <Shelf items={rest} source="home-videos" wide />
     </View>
   );
@@ -159,7 +156,7 @@ function RankedArtist({ artist: a, rank }: { artist: Artist; rank: number }) {
       </View>
     </View>
   );
-  return <Card art={[]} cover={cover} size={size} round title={a.name} label={`Number ${rank}: ${a.name}`} onPress={() => openArtist(a.id)} onLongPress={() => itemSheet(a)} />;
+  return <Card art={[]} cover={cover} size={size} round title={a.name} label={`Number ${rank}: ${a.name}`} onPress={() => openItem(a)} onLongPress={() => itemSheet(a)} />;
 }
 
 export function ChartPlaylists({ large }: { large?: boolean }) {
@@ -179,7 +176,7 @@ export function Genres({ genres }: { genres: Mood[] }) {
       <SectionTitle title="Browse genres" action="See all" onAction={() => router.navigate('/search')} />
       <View style={styles.genres}>
         {genres.map((m) => (
-          <MoodTile key={m.title} mood={m} onPress={() => router.push({ pathname: '/mood', params: { params: m.params, title: m.title } })} />
+          <MoodTile key={m.title} mood={m} onPress={() => go({ pathname: '/mood', params: { params: m.params, title: m.title } })} />
         ))}
       </View>
     </View>
@@ -197,20 +194,18 @@ export function Tiles({ title, items, queue, source, action, onAction }: { title
         {items.map((it) => {
           const sub = it.kind === 'album' ? it.artists.map((a) => a.name).join(', ') : itemSubtitle(it);
           return (
-            <Pressable
+            <Touch
               key={`${it.kind}-${it.id}`}
-              style={({ pressed }) => [styles.tile, pressed && styles.pressed]}
+              style={styles.tile}
               onPress={() => (it.kind === 'track' ? playSong(tracks, tracks.indexOf(it), { source, sourceName: title }) : openItem(it))}
               onLongPress={() => itemSheet(it)}
-              delayLongPress={350}
-              accessibilityRole="button"
               accessibilityLabel={[itemTitle(it), sub].filter(Boolean).join(', ')}>
               <Artwork art={it.artwork} size={64} style={styles.tileArt} />
               <View style={styles.tileText}>
                 <Text style={styles.tileTitle} numberOfLines={sub ? 1 : 2}>{itemTitle(it)}</Text>
                 {sub ? <Text style={styles.tileSub} numberOfLines={1}>{sub}</Text> : null}
               </View>
-            </Pressable>
+            </Touch>
           );
         })}
       </View>
@@ -220,8 +215,6 @@ export function Tiles({ title, items, queue, source, action, onAction }: { title
 
 const styles = StyleSheet.create((theme) => ({
   flex: { flex: 1 },
-  pressed: { opacity: 0.7 },
-  dim: { opacity: 0.5 },
   side: { marginHorizontal: SIDE },
   sub: { color: theme.colors.textSecondary, ...theme.typography.body },
   spots: { paddingHorizontal: SIDE, paddingTop: theme.spacing.sm, gap: SIDE },

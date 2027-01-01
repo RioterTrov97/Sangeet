@@ -1,5 +1,4 @@
 import * as Clipboard from 'expo-clipboard';
-import { router } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Pressable, Text, TextInput, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -11,6 +10,7 @@ import { log } from '../util/log';
 import { search } from '../youtube/api';
 import type { Track } from '../youtube/models';
 import { openCustomSheet } from './sheet';
+import { go } from './nav';
 
 type Phase =
   | { kind: 'input'; error?: string }
@@ -128,7 +128,7 @@ function ImportSheet({ close, initial = '' }: { close: () => void; initial?: str
           style={styles.button}
           onPress={() => {
             close();
-            router.push({ pathname: '/local/[id]', params: { id: phase.playlistId! } });
+            go({ pathname: '/local/[id]', params: { id: phase.playlistId! } });
           }}
           accessibilityRole="button"
           accessibilityLabel="Open playlist">

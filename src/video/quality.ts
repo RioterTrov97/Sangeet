@@ -2,7 +2,7 @@ import { log } from '../util/log';
 import { AUDIO_QUALITIES, VIDEO_QUALITIES, type AudioQuality, type VideoQuality } from '../youtube/formats';
 import { setQuality } from '../youtube/resolver/qualitySettings';
 import { playerState } from '../player/store';
-import { enterVideo, exitVideo, useVideoStore } from './controller';
+import { enterVideo, exitVideo, ownVideoTime, useVideoStore } from './controller';
 
 export const isVideoQuality = (v: unknown): v is VideoQuality => (VIDEO_QUALITIES as readonly unknown[]).includes(v);
 export const isAudioQuality = (v: unknown): v is AudioQuality => (AUDIO_QUALITIES as readonly unknown[]).includes(v);
@@ -19,7 +19,8 @@ export async function applyQuality(kind: 'audio' | 'video', value: string): Prom
   const s = playerState();
   const track = s.queue[s.index];
   if (kind === 'video' && track && useVideoStore.getState().mode === 'video') {
+    const videoAt = ownVideoTime();
     await exitVideo();
-    await enterVideo(track);
+    await enterVideo(track, { videoAt });
   }
 }

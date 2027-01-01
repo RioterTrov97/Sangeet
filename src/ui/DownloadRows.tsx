@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { useMemo } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -10,6 +9,7 @@ import type { Track } from '../youtube/models';
 import { Artwork } from './Artwork';
 import { Icon } from './Icon';
 import { LikedTile } from './LikedTile';
+import { go } from './nav';
 
 /** Everything saved on this device, re-read when a download or the automatic storage changes. */
 export function useDownloadsData(): DownloadsData {
@@ -25,7 +25,7 @@ export function useDownloadsData(): DownloadsData {
 export const downloadedCollectionOf = (kind: string, id: string): DownloadGroup | undefined => downloadedCollections().find((g) => g.kind === kind && g.id === id);
 export const groupLabel = (g: Pick<DownloadGroup, 'kind'>): string => (g.kind === 'album' ? 'Album' : g.kind === 'mix' ? 'Mix' : 'Playlist');
 export const songCount = (n: number): string => `${n} song${n === 1 ? '' : 's'}`;
-export const openDownloadGroup = (g: Pick<DownloadGroup, 'kind' | 'id'>) => router.push({ pathname: '/downloaded', params: { kind: g.kind, id: g.id } });
+export const openDownloadGroup = (g: Pick<DownloadGroup, 'kind' | 'id'>) => go({ pathname: '/downloaded', params: { kind: g.kind, id: g.id } });
 
 export function GroupArt({ group, first, size }: { group: DownloadGroup; first?: Track; size: number }) {
   return group.kind === 'liked' ? <LikedTile size={size} count={group.trackIds.length} /> : <Artwork art={first?.artwork ?? []} size={size} />;
@@ -36,7 +36,7 @@ export function DownloadGroupRow({ group, first }: { group: DownloadGroup; first
   const { theme } = useUnistyles();
   const sub = `${groupLabel(group)} • ${songCount(group.trackIds.length)}`;
   return (
-    <Pressable style={styles.row} onPress={() => openDownloadGroup(group)} accessibilityRole="button" accessibilityLabel={`${group.name}, ${sub}, downloaded`}>
+    <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={() => openDownloadGroup(group)} accessibilityRole="button" accessibilityLabel={`${group.name}, ${sub}, downloaded`}>
       <GroupArt group={group} first={first} size={56} />
       <View style={styles.text}>
         <Text style={styles.title} numberOfLines={1}>{group.name}</Text>
@@ -51,6 +51,7 @@ export function DownloadGroupRow({ group, first }: { group: DownloadGroup; first
 }
 
 const styles = StyleSheet.create((theme) => ({
+  pressed: { opacity: 0.6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.sm },
   text: { flex: 1 },
   title: { color: theme.colors.text, ...theme.typography.bodyLarge },

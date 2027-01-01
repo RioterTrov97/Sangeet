@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useMemo } from 'react';
-import { Pressable, Text } from 'react-native';
+import { Text } from 'react-native';
 import Svg, { Path } from 'react-native-svg';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -8,6 +8,7 @@ import { prefetchMood, useMoodArt } from '../search/moodArt';
 import type { Mood } from '../youtube/api';
 import { Icon } from './Icon';
 import { moodIcon, tileShapes } from './moodTileArt';
+import { Touch } from './Touch';
 import { tileColor } from './palette/tiles';
 
 /** The soft blobs behind a mood's name. */
@@ -28,14 +29,14 @@ export function MoodTile({ mood, onPress }: { mood: Mood; onPress: () => void })
   const url = useMoodArt(mood.params);
   const color = tileColor(mood.title, mood.color);
   return (
-    <Pressable style={[styles.mood, { backgroundColor: color }]} onPressIn={() => prefetchMood(mood.params)} onPress={onPress} accessibilityRole="button" accessibilityLabel={`Browse ${mood.title}`}>
+    <Touch style={[styles.mood, { backgroundColor: color }]} onPressIn={() => prefetchMood(mood.params)} onPress={onPress} accessibilityLabel={`Browse ${mood.title}`}>
       <MoodShapes title={mood.title} color={color} />
       <Icon name={moodIcon(mood.title) as never} size={18} tintColor="rgba(255,255,255,0.85)" style={styles.moodIcon} />
       <Text style={styles.moodText} numberOfLines={2}>
         {mood.title}
       </Text>
       {url ? <Image source={{ uri: url }} style={styles.moodArt} contentFit="cover" /> : null}
-    </Pressable>
+    </Touch>
   );
 }
 

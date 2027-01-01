@@ -22,7 +22,7 @@ import { onTvKey, setCapturedKeys } from '../../modules/tv-keys';
 import { markActivity } from './activity';
 import { pushBack } from './back';
 import { Icon, type IconName } from './icons';
-import { layoutForSwitch, lyricsKind, resolveLayout, sideVideoSize, usesVideo, type TvLayout } from './layout';
+import { layoutForSwitch, lyricsKind, noLyricsNote, resolveLayout, sideVideoSize, usesVideo, type TvLayout } from './layout';
 import { LyricsView, type PlainScroller } from './LyricsView';
 import { LAYOUT_ICONS, LayoutPicker, QualityPicker, UpNextPanel, VideoPickerPanel } from './NowPlayingPanels';
 import { AUDIO_LABEL, audioChoice, audioOptions, VIDEO_LABEL } from '../youtube/formats';
@@ -169,6 +169,7 @@ export function NowPlayingTV() {
   const videoId = useVideoId(track);
   const kind = lyricsKind(status, lyrics);
   const layout: TvLayout = resolveLayout(pref, videoId === undefined ? undefined : !!videoId, kind);
+  const noLyrics = noLyricsNote(status, kind);
   const wantVideo = usesVideo(layout);
   const inVideo = video.mode === 'video';
 
@@ -482,9 +483,12 @@ export function NowPlayingTV() {
         {controls}
         {picker ? (
           <LayoutPicker
-            value={pref}
+            // A song found to have no lyrics while the picker is open starts it again, so focus is never left on a layout that just went away.
+            key={noLyrics ? 'plain' : 'all'}
+            value={layout}
+            noLyrics={noLyrics}
             onPick={(l) => {
-              setTvLayout(l);
+              if (l !== layout) setTvLayout(l); // the one on screen: keep the saved layout, which returns with the next song
               setPicker(false);
               setRestore('layout');
             }}

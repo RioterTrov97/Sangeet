@@ -1,6 +1,5 @@
 import { FlatList, useWindowDimensions, View } from 'react-native';
 
-import { playTracks } from '../../player';
 import type { Track } from '../../youtube/models';
 import { SectionTitle } from '../Layout';
 import { playSong } from '../playSong';
@@ -17,7 +16,7 @@ export function QuickPages({ title, tracks, source, first }: { title: string; tr
   const opts = { source, sourceName: title };
   return (
     <View>
-      <SectionTitle first={first} title={title} action="Play all" onAction={() => void playTracks(tracks, 0, opts)} />
+      <SectionTitle first={first} title={title} action="Play all" onAction={() => playSong(tracks, 0, opts)} />
       <FlatList
         key={title} // another mood starts at its first page
         horizontal

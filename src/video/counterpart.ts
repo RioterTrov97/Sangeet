@@ -7,17 +7,19 @@ import { normalizeArtist, normalizeTitle } from '../lyrics/normalize';
 import { getVideoCounterpart, getVideoMeta, hasAuthCookieSet, searchWebVideos, searchYtmVideos, type VideoMeta } from '../youtube/api';
 import type { Track } from '../youtube/models';
 import { videoIdFor } from './logic';
-import { MATCHER_VERSION, mergeCandidates, rankVideoCandidates, type MatchSong, type Scored, type VideoCandidate, type VideoTier } from './match';
+import { MATCHER_VERSION, mergeCandidates, rankVideoCandidates, suggestVideos, type MatchSong, type Scored, type Suggestion, type VideoCandidate, type VideoLabel, type VideoTier } from './match';
 import { noteVideoDuration } from './offsets';
 import { allowLyric, useVideoSettings } from './settings';
 
 const KEY = 'video.counterparts.v4';
 const KEY_V3 = 'video.counterparts.v3'; // v3: songId -> video id (hits only), migrated once
 const OVERRIDE_KEY = 'video.override.v1';
+const CHOSEN_KEY = 'video.chosen.v1';
 
 /** A candidate as kept for the picker (a slim copy of a ranked one). */
-export type SlimCand = { id: string; title: string; ch?: string; verified?: boolean; dur?: number; views?: number; tier: VideoTier; score: number };
-type Entry = { id: string | null; tier?: VideoTier; score?: number; at: number; v: number; cands?: SlimCand[] };
+export type SlimCand = { id: string; title: string; ch?: string; verified?: boolean; dur?: number; views?: number; tier: VideoTier; score: number; /** What it is, on a suggestion. */ label?: VideoLabel };
+/** `sugg`: what the Video tab offers when there is no automatic video (see `suggestVideos`); filled in when the tab first needs it. */
+type Entry = { id: string | null; tier?: VideoTier; score?: number; at: number; v: number; cands?: SlimCand[]; sugg?: SlimCand[] };
 
 /** A miss is asked again after this long (the album year is not known here, so no shorter "new release" window). */
 export const MISS_TTL_MS = 7 * 24 * 3600_000;
@@ -28,7 +30,7 @@ export const MAX_VERIFY = 2;
 const MAX_ENTRIES = 2000;
 const NONE = 'none';
 
-const slim = (s: Scored): SlimCand => ({ id: s.id, title: s.title, ch: s.channel?.name, verified: s.channel?.verified || undefined, dur: s.durationSec, views: s.views, tier: s.tier, score: Math.round(s.score * 1000) / 1000 });
+const slim = (s: Scored | Suggestion): SlimCand => ({ ...('label' in s ? { label: s.label } : {}), id: s.id, title: s.title, ch: s.channel?.name, verified: s.channel?.verified || undefined, dur: s.durationSec, views: s.views, tier: s.tier, score: Math.round(s.score * 1000) / 1000 });
 
 // ---------- persisted state ----------
 /** Drops what a newer matcher would recompute (non-A hits, misses), and expired misses. */
@@ -56,6 +58,8 @@ function migrateV3(entries: Record<string, Entry>, now = Date.now()): boolean {
 const entries: Record<string, Entry> = loadEntries(getJson<Record<string, Entry>>(KEY));
 if (migrateV3(entries)) setJson(KEY, entries);
 const overrides: Record<string, string> = getJson<Record<string, string>>(OVERRIDE_KEY) ?? {};
+/** What is known of each video the user chose: it names the video under the picture, also after the song's candidates were dropped. */
+const chosen: Record<string, SlimCand> = getJson<Record<string, SlimCand>>(CHOSEN_KEY) ?? {};
 /** Lookups that failed part way: answered `null` for now, asked again after PARTIAL_RETRY_MS. Not persisted. */
 const partialAt = new Map<string, number>();
 const inflight = new Map<string, Promise<string | null>>();
@@ -101,7 +105,7 @@ export type ChainDeps = {
 };
 const realDeps = (): ChainDeps => ({ counterpart: getVideoCounterpart, ytmVideos: searchYtmVideos, webVideos: searchWebVideos, meta: getVideoMeta, signedIn: hasAuthCookieSet });
 
-export type ChainResult = { best?: Scored; ranked: Scored[]; /** Set when `/next` named the video: no candidates were ranked. */ direct?: string; partial: boolean; requests: number; layers: string[] };
+export type ChainResult = { best?: Scored; ranked: Scored[]; /** To offer when there is no `best`; never picked automatically. */ suggestions: Suggestion[]; /** Set when `/next` named the video: no candidates were ranked. */ direct?: string; partial: boolean; requests: number; layers: string[] };
 
 const asSong = (t: Track): MatchSong => ({ id: t.id, title: t.title, artists: t.artists, durationSec: t.durationSec, album: t.album?.name });
 
@@ -132,7 +136,8 @@ export async function runChain(track: Track, opts: { lyric: boolean; skipDirect?
   let partial = false;
   let requests = 0;
   let verifies = 0;
-  const rank = () => rankVideoCandidates(song, mergeCandidates(pools).map((c) => (metas.has(c.id) ? { ...c, ...metas.get(c.id) } : c)), { allowLyric: opts.lyric });
+  const merged = () => mergeCandidates(pools).map((c) => (metas.has(c.id) ? { ...c, ...metas.get(c.id) } : c));
+  const rank = () => rankVideoCandidates(song, merged(), { allowLyric: opts.lyric });
   const verify = async () => {
     for (;;) {
       const { best } = rank();
@@ -169,7 +174,7 @@ export async function runChain(track: Track, opts: { lyric: boolean; skipDirect?
     layers.push('next');
     try {
       const direct = await deps.counterpart(track.id);
-      if (direct) return { ranked: [], direct, partial, requests, layers };
+      if (direct) return { ranked: [], suggestions: [], direct, partial, requests, layers };
     } catch (e) {
       partial = true;
       logWarn('video', `counterpart failed for ${track.id}`, e instanceof Error ? e.message : e);
@@ -180,7 +185,7 @@ export async function runChain(track: Track, opts: { lyric: boolean; skipDirect?
   if (!haveA()) await layer('web', () => deps.webVideos(query));
   if (!haveA()) await layer('web+official', () => deps.webVideos(`${query} official video`));
   const { ranked, best } = rank();
-  return { ranked, best, partial, requests, layers };
+  return { ranked, best, suggestions: suggestVideos(song, merged()), partial, requests, layers };
 }
 
 // ---------- lookup and cache ----------
@@ -193,7 +198,7 @@ function store(track: Track, r: ChainResult): string | null {
     return null;
   }
   partialAt.delete(track.id);
-  entries[track.id] = { id, tier: r.direct ? 'A' : r.best?.tier, score: r.best ? Math.round(r.best.score * 1000) / 1000 : undefined, at: now, v: MATCHER_VERSION, cands: r.direct ? undefined : r.ranked.slice(0, 5).map(slim) };
+  entries[track.id] = { id, tier: r.direct ? 'A' : r.best?.tier, score: r.best ? Math.round(r.best.score * 1000) / 1000 : undefined, at: now, v: MATCHER_VERSION, cands: r.direct ? undefined : r.ranked.slice(0, 5).map(slim), ...(!r.direct && (!id || overrides[track.id]) ? { sugg: r.suggestions.map(slim) } : {}) };
   persist();
   if (r.best) noteVideoDuration(r.best.id, r.best.durationSec);
   log('video', `chain ${track.id}: ${id ? `${r.direct ? 'next' : r.best?.tier} ${id}${r.best ? ` score ${r.best.score.toFixed(2)}` : ''}` : 'no video'} after ${r.requests} requests (${r.layers.join(',')})`);
@@ -241,6 +246,8 @@ export async function resolveVideoId(track: Track): Promise<string | null> {
       .catch((e) => {
         logWarn('video', `counterpart lookup failed for ${track.id}`, e instanceof Error ? e.message : e);
         partialAt.set(track.id, Date.now());
+        known[track.id] = null;
+        publish();
         return null;
       })
       .finally(() => inflight.delete(track.id));
@@ -261,12 +268,16 @@ export function knownVideoTier(track: Track): VideoTier | undefined {
   return o ? undefined : e?.tier;
 }
 
+/** True when there is no valid answer for the song any more: never looked up, a lookup that failed over 10 min ago, or an old miss. */
+export const videoLookupDue = (songId: string, now = Date.now()): boolean => cached(songId, now) === undefined;
+
 /** undefined while still looking, null when the track has no video. */
 export function useVideoId(track: Track | undefined): string | null | undefined {
   const map = useCounterparts((s) => s.map);
   if (!track || isLocalId(track.id)) return null;
   if (track.isVideo || track.videoType === 'official') return track.id;
-  if (track.id in map) return videoIdFor(track, map[track.id]);
+  // A lookup that failed (offline, weak signal) also leaves null in the map: ask again once it is due, or Video stays hidden until a restart.
+  if (track.id in map && !videoLookupDue(track.id)) return videoIdFor(track, map[track.id]);
   void resolveVideoId(track);
   return undefined;
 }
@@ -296,18 +307,71 @@ export function recheckVideo(track: Track): Promise<VideoChoice> {
 async function refresh(track: Track, keepCurrent: boolean): Promise<void> {
   const old = entries[track.id];
   const r = await runChain(track, { lyric: allowLyric(), skipDirect: true });
-  if (r.partial && !r.best) return; // keep the old answer and candidates
+  if (r.partial && !r.best) {
+    partialAt.set(track.id, Date.now()); // keep the old answer and candidates
+    return void publish();
+  }
   const prev = known[track.id] ?? null;
   if (keepCurrent && old?.id) {
-    entries[track.id] = { ...old, cands: r.ranked.slice(0, 5).map(slim) };
+    partialAt.delete(track.id);
+    entries[track.id] = { ...old, cands: r.ranked.slice(0, 5).map(slim), sugg: r.suggestions.map(slim) };
     persist();
-    return;
+    return void publish();
   }
   const id = store(track, r);
   if (overrides[track.id]) return void publish();
   known[track.id] = id;
   publish();
   if (id !== prev) chosenListeners.forEach((f) => f(track.id, id));
+}
+
+// ---------- suggestions ----------
+/** True after a lookup that failed part way (weak signal, a refused request): it says nothing about whether the song has a video. */
+export const videoLookupFailed = (songId: string): boolean => partialAt.has(songId);
+
+/** Lets the next lookup run now instead of after PARTIAL_RETRY_MS. */
+export function forgetFailedLookup(songId: string): void {
+  if (!partialAt.delete(songId) || entries[songId] || overrides[songId]) return;
+  delete known[songId];
+  publish();
+}
+
+/** The videos to offer for a song, without those that would not play and with the user's own choice always among them. Undefined = not loaded yet. */
+export function knownSuggestions(songId: string): SlimCand[] | undefined {
+  const list = entries[songId]?.sugg;
+  const bad = unplayable.get(songId);
+  const mine = chosenVideo(songId);
+  const out = [...(mine && !list?.some((c) => c.id === mine.id) ? [mine] : []), ...(list ?? [])].filter((c) => !bad?.has(c.id));
+  return list || out.length ? out : undefined;
+}
+
+/** Fills in the suggestions of a song when its cached answer has none. The video chosen for it stays. */
+export async function loadSuggestions(track: Track): Promise<void> {
+  if (canChooseVideo(track) && !entries[track.id]?.sugg) await refresh(track, true);
+}
+
+/** What is known of the video the user chose for a song; undefined when they chose none or nothing is known of it. */
+export const chosenVideo = (songId: string): SlimCand | undefined => (overrides[songId] && chosen[songId]?.id === overrides[songId] ? chosen[songId] : undefined);
+
+/** True when this video plays for the song because the user chose it. */
+export const isUserChoice = (songId: string, videoId: string | null | undefined): boolean => !!videoId && overrides[songId] === videoId;
+
+/** The video the user chose will not play: forget the choice and do not offer it again. The automatic answer, if any, is back. */
+export function dropUnplayableChoice(songId: string, videoId: string): void {
+  if (!isUserChoice(songId, videoId)) return;
+  unplayable.set(songId, (unplayable.get(songId) ?? new Set<string>()).add(videoId));
+  delete overrides[songId];
+  setJson(OVERRIDE_KEY, overrides);
+  forgetChosen(songId);
+  known[songId] = entries[songId]?.id ?? null;
+  publish();
+  log('video', `${songId}: the chosen ${videoId} would not play, choice cleared`);
+}
+
+function forgetChosen(songId: string): void {
+  if (!chosen[songId]) return;
+  delete chosen[songId];
+  setJson(CHOSEN_KEY, chosen);
 }
 
 /** The user's pick: a video id, `'none'` (no video for this song) or null (back to automatic). */
@@ -321,9 +385,14 @@ export function chooseVideo(songId: string, videoId: string | null): void {
   } else {
     overrides[songId] = videoId;
     known[songId] = videoId === NONE ? null : videoId;
-    const c = entries[songId]?.cands?.find((x) => x.id === videoId);
-    if (c) noteVideoDuration(c.id, c.dur);
+    const c = [...(entries[songId]?.sugg ?? []), ...(entries[songId]?.cands ?? [])].find((x) => x.id === videoId) ?? (chosen[songId]?.id === videoId ? chosen[songId] : undefined);
+    if (c) {
+      noteVideoDuration(c.id, c.dur);
+      chosen[songId] = c;
+      setJson(CHOSEN_KEY, chosen);
+    }
   }
+  if (chosen[songId]?.id !== videoId) forgetChosen(songId);
   setJson(OVERRIDE_KEY, overrides);
   publish();
   chosenListeners.forEach((f) => f(songId, videoId === null ? null : videoId === NONE ? null : videoId));
@@ -379,6 +448,8 @@ export function _reloadForTests(): void {
   migrateV3(entries);
   for (const k of Object.keys(overrides)) delete overrides[k];
   Object.assign(overrides, getJson<Record<string, string>>(OVERRIDE_KEY) ?? {});
+  for (const k of Object.keys(chosen)) delete chosen[k];
+  Object.assign(chosen, getJson<Record<string, SlimCand>>(CHOSEN_KEY) ?? {});
   partialAt.clear();
   inflight.clear();
   unplayable.clear();

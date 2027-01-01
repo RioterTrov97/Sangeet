@@ -19,6 +19,7 @@ import { TrackRow } from './TrackRow';
 import { tap } from './haptic';
 import { confirmSheet } from './sheet';
 import type { Track } from '../youtube/models';
+import { go } from './nav';
 
 /** A user-made playlist stored in SQLite: rename, delete, remove / reorder tracks, play, download. */
 export function LocalPlaylistScreen() {
@@ -49,7 +50,9 @@ export function LocalPlaylistScreen() {
         contentContainerStyle={styles.list}
         ListHeaderComponent={
           <View style={[styles.hero, { paddingTop: topInset + layout.heroGap }]}>
-            <PlaylistCover art={meta.art} size={200} />
+            <View style={styles.art}>
+              <PlaylistCover art={meta.art} size={220} />
+            </View>
             <Text style={styles.title} accessibilityRole="header" numberOfLines={2}>
               {meta.name}
             </Text>
@@ -68,7 +71,7 @@ export function LocalPlaylistScreen() {
             </View>
           </View>
         }
-        ListEmptyComponent={<EmptyState art="rows" icon="music.note.list" tone="playlist" title="This playlist is empty" body="Use the menu on any song and choose Add to playlist." action={{ label: 'Find songs', onPress: () => router.push('/(tabs)/search' as never) }} />}
+        ListEmptyComponent={<EmptyState art="rows" icon="music.note.list" tone="playlist" title="This playlist is empty" body="Use the menu on any song and choose Add to playlist." action={{ label: 'Find songs', onPress: () => go('/(tabs)/search' as never) }} />}
         renderItem={({ item, index }: { item: Track; index: number }) => (
           <View style={styles.item}>
             <View style={styles.flex}>
@@ -84,7 +87,7 @@ export function LocalPlaylistScreen() {
           </View>
         )}
       />
-      <Header title={meta.name} scrollY={scrollY} back threshold={220} />
+      <Header title={meta.name} scrollY={scrollY} back threshold={240} />
     </Screen>
   );
 }
@@ -92,6 +95,7 @@ export function LocalPlaylistScreen() {
 const styles = StyleSheet.create((theme) => ({
   list: { paddingBottom: theme.spacing.xl },
   hero: { alignItems: 'flex-start', paddingHorizontal: theme.spacing.lg, gap: theme.spacing.xs },
+  art: { alignSelf: 'center' },
   title: { color: theme.colors.text, ...theme.typography.display, marginTop: theme.spacing.md },
   meta: { color: theme.colors.textSecondary, ...theme.typography.body },
   actions: { alignSelf: 'stretch', flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: theme.spacing.md },

@@ -1,4 +1,3 @@
-import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import Animated, { useAnimatedStyle } from 'react-native-reanimated';
 import { StyleSheet } from 'react-native-unistyles';
@@ -16,6 +15,7 @@ import { usePalette } from './palette/store';
 import { OutputButton } from '../remote/DeviceButton';
 import { useRemote } from '../remote/phone';
 import { closeMiniPlayer } from './closeMini';
+import { openPlayer } from './nav';
 import { SwipeSkip } from './SwipeSkip';
 
 /**
@@ -41,7 +41,7 @@ export function MiniPlayer({ bottomInset = false }: { bottomInset?: boolean }) {
         <Glass radius={20} tint="rgba(255,255,255,0.10)" style={styles.glass}>
           <Animated.View style={[StyleSheet.absoluteFill, fill, styles.fill]} pointerEvents="none" />
           <View style={styles.edge} pointerEvents="none" />
-          <Pressable style={styles.row} onPress={() => router.push('/player')} accessibilityRole="button" accessibilityLabel={`Now playing ${track.title} by ${artist}. Open player`} accessibilityHint="Swipe left, right or down to close the player"
+          <Pressable style={styles.row} onPress={openPlayer} accessibilityRole="button" accessibilityLabel={`Now playing ${track.title} by ${artist}. Open player`} accessibilityHint="Swipe left, right or down to close the player"
             accessibilityActions={[{ name: 'close', label: 'Close player' }]}
             onAccessibilityAction={(e) => e.nativeEvent.actionName === 'close' && void closeMiniPlayer()}>
             <Artwork art={track.artwork} size={48} style={styles.art} />

@@ -2,13 +2,16 @@ import { useEffect, useState } from 'react';
 
 import { formatDuration } from '../player/format';
 import type { Track } from '../youtube/models';
-import { canChooseVideo, chooseVideo, getVideoCandidates, hasOverride, recheckVideo, useCounterparts, type SlimCand, type VideoChoice } from './counterpart';
-import type { VideoTier } from './match';
+import { canChooseVideo, chooseVideo, getVideoCandidates, hasOverride, knownSuggestions, recheckVideo, useCounterparts, type SlimCand, type VideoChoice } from './counterpart';
+import type { VideoLabel, VideoTier } from './match';
 
 /** Preview image of a YouTube video. */
 export const videoThumb = (id: string): string => `https://i.ytimg.com/vi/${id}/mqdefault.jpg`;
 
 export const TIER_BADGE: Record<VideoTier, string> = { A: 'Music video', B: 'Lyric video', C: 'Upload' };
+
+/** The same in the Video tab's words, for a candidate stored without its own label. */
+export const TIER_LABEL: Record<VideoTier, VideoLabel> = { A: 'Music video', B: 'Lyric video', C: 'Video' };
 
 export function formatViews(n: number | undefined): string {
   if (!n || n <= 0) return '';
@@ -26,6 +29,19 @@ export function pickerRows(cands: SlimCand[], current: string | null): PickerRow
   if (current && !cands.some((c) => c.id === current)) rows.unshift({ id: current, title: 'Current video', channel: 'From YouTube Music', verified: false, duration: '', views: '', badge: TIER_BADGE.A, current: true });
   return rows;
 }
+
+/** The picker's rows followed by the looser videos the Video tab offers (live versions, covers), which the ranked list leaves out. */
+export function withSuggestions(rows: PickerRow[], sugg: SlimCand[], current: string | null): PickerRow[] {
+  const known = new Map(sugg.map((c) => [c.id, c]));
+  const named = rows.map((r) => ({ ...r, badge: known.get(r.id)?.label ?? r.badge }));
+  return [...named, ...pickerRows(sugg.filter((c) => !rows.some((r) => r.id === c.id)), null).map((r) => ({ ...r, badge: known.get(r.id)?.label ?? r.badge, current: r.id === current }))];
+}
+
+/** The looser videos already known for a song; none while the tab has not looked for them. */
+export const useSuggestions = (songId: string | undefined): SlimCand[] | undefined => {
+  useCounterparts((s) => s.map); // published after every change
+  return songId ? knownSuggestions(songId) : undefined;
+};
 
 export type VideoPicker = { rows: PickerRow[]; loading: boolean; checking: boolean; current: string | null; overridden: boolean; none: boolean; choose: (id: string) => void; noVideo: () => void; reset: () => void; check: () => void };
 

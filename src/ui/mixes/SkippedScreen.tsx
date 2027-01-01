@@ -11,6 +11,8 @@ import { playSong } from '../playSong';
 import { AnimatedFlashList, useScrollY } from '../scroll';
 import { EmptyState } from '../States';
 import { useBuilt } from './useMixes';
+import { Pill } from '../Controls';
+import { layout } from '../theme';
 
 type Row = { track: Track; skips: number; starts: number; /** Playlist id; none = Liked Songs. */ playlistId?: string; place: string };
 
@@ -39,21 +41,19 @@ export function SkippedScreen() {
         keyExtractor={(r: Row) => `${r.track.id}-${r.playlistId ?? 'liked'}`}
         contentContainerStyle={styles.list}
         ListHeaderComponent={
-          <View style={[styles.head, { paddingTop: topInset }]}>
+          <View style={[styles.head, { paddingTop: topInset + layout.heroGap }]}>
             {rows.length ? <Text style={styles.note}>Nothing is removed unless you choose to. Remove takes the song out of that playlist only.</Text> : null}
           </View>
         }
         ListEmptyComponent={<EmptyState icon="checkmark.circle.fill" title="All tidy" body="No song in your playlists is skipped again and again." />}
         renderItem={({ item: r }: { item: Row }) => (
-          <Pressable style={styles.row} onPress={() => playSong([r.track], 0, { source: 'mix:skipped' })} accessibilityRole="button" accessibilityLabel={`${r.track.title}, in ${r.place}, skipped ${r.skips} of ${r.starts} times`}>
+          <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={() => playSong([r.track], 0, { source: 'mix:skipped' })} accessibilityRole="button" accessibilityLabel={`${r.track.title}, in ${r.place}, skipped ${r.skips} of ${r.starts} times`}>
             <Artwork art={r.track.artwork} size={48} />
             <View style={styles.flex}>
               <Text style={styles.title} numberOfLines={1}>{r.track.title}</Text>
               <Text style={styles.sub} numberOfLines={2}>{`In ${r.place} • skipped ${r.skips} of ${r.starts} times`}</Text>
             </View>
-            <Pressable style={styles.btn} hitSlop={6} onPress={() => remove(r)} accessibilityRole="button" accessibilityLabel={`Remove ${r.track.title} from ${r.place}`}>
-              <Text style={styles.btnText}>Remove</Text>
-            </Pressable>
+            <Pill label="Remove" a11y={`Remove ${r.track.title} from ${r.place}`} onPress={() => remove(r)} />
           </Pressable>
         )}
       />
@@ -66,10 +66,9 @@ const styles = StyleSheet.create((theme) => ({
   list: { paddingBottom: theme.spacing.xl },
   head: { paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
   note: { color: theme.colors.textSecondary, ...theme.typography.body },
+  pressed: { opacity: 0.6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.sm },
   flex: { flex: 1 },
   title: { color: theme.colors.text, ...theme.typography.bodyLarge },
   sub: { color: theme.colors.textSecondary, ...theme.typography.body },
-  btn: { height: 36, justifyContent: 'center', paddingHorizontal: theme.spacing.lg, borderRadius: theme.radii.full, backgroundColor: theme.colors.surfaceElevated },
-  btnText: { color: theme.colors.text, ...theme.typography.body },
 }));

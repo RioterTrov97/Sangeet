@@ -2,9 +2,9 @@ import type { ExpoConfig } from 'expo/config';
 
 import { version } from './package.json';
 
-// A free Personal Team can sign neither the CarPlay nor the Siri entitlement. One switch turns both off:
+// A free Personal Team can sign neither the CarPlay nor the Siri entitlement. One switch turns these and the widgets off:
 //   SANGEET_FREE_TEAM=1 npx expo run:ios --device
-// (or individually: SANGEET_CARPLAY=0, SANGEET_SIRI=0; the Siri entitlement itself is added by modules/siri-media/plugin).
+// (or individually: SANGEET_CARPLAY=0, SANGEET_SIRI=0, SANGEET_WIDGETS=0; the Siri entitlement itself is added by modules/siri-media/plugin).
 const freeTeam = process.env.SANGEET_FREE_TEAM === '1';
 const carPlayEntitlement = !freeTeam && process.env.SANGEET_CARPLAY !== '0';
 
@@ -48,6 +48,9 @@ const config: ExpoConfig = {
   icon: './assets/images/icon.png',
   userInterfaceStyle: 'dark',
   ios: {
+    // Not 'dark': that reaches CarPlay too and breaks its light look. The phone UI is kept dark by
+    // modules/carplay-search/ios/PhoneAppearance.swift.
+    userInterfaceStyle: 'automatic',
     bundleIdentifier: bundleId,
     // Signing team for local device builds (scripts/device-build.sh reads it from the gitignored .env.device).
     ...(process.env.SANGEET_APPLE_TEAM ? { appleTeamId: process.env.SANGEET_APPLE_TEAM } : {}),
@@ -106,6 +109,8 @@ const config: ExpoConfig = {
     ['./plugins/withAndroidTV', { androidAuto }],
     'expo-router',
     './modules/siri-media/plugin',
+    // Home Screen widgets (its own target, bundle ID <app>.widgets, and the App Group group.<app>). SANGEET_WIDGETS=0 builds without them.
+    './modules/home-widgets/plugin',
     ['expo-build-properties', { ios: { deploymentTarget: '17.0' } }],
     [
       'expo-speech-recognition',

@@ -14,7 +14,7 @@ import { TrackRow } from './TrackRow';
 export function MusicItemRow({ item, onOpen }: { item: MusicItem; onOpen?: () => void }) {
   if (item.kind === 'track') return <TrackRow track={item} onPress={() => (onOpen?.(), playSong([item], 0, { source: 'search' }))} />;
   return (
-    <Pressable style={styles.row} onPress={() => (onOpen?.(), openItem(item))} onLongPress={() => itemSheet(item)} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${item.kind} ${itemTitle(item)}`}>
+    <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={() => (onOpen?.(), openItem(item))} onLongPress={() => itemSheet(item)} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${item.kind} ${itemTitle(item)}`}>
       <Artwork art={item.artwork} size={56} round={item.kind === 'artist'} />
       <View style={styles.text}>
         <Text style={styles.title} numberOfLines={1}>
@@ -30,6 +30,7 @@ export function MusicItemRow({ item, onOpen }: { item: MusicItem; onOpen?: () =>
 }
 
 const styles = StyleSheet.create((theme) => ({
+  pressed: { opacity: 0.6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingLeft: theme.spacing.lg, paddingRight: theme.spacing.xs, paddingVertical: theme.spacing.sm },
   text: { flex: 1 },
   title: { color: theme.colors.text, ...theme.typography.bodyLarge },

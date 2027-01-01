@@ -1,5 +1,4 @@
 import { Image } from 'expo-image';
-import { router } from 'expo-router';
 import { Icon } from './Icon';
 import { Pressable, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
@@ -7,6 +6,8 @@ import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 import { signOut, useAuth } from '../auth/store';
 import { hasMixes } from '../mixes';
 import { confirmAction, openActionSheet } from './sheet';
+import { HeaderButton } from './Controls';
+import { go } from './nav';
 
 /** The account photo in a circle when signed in and known, else the person glyph. */
 export function AccountAvatar({ size }: { size: number }) {
@@ -37,14 +38,14 @@ export function AvatarMenu() {
         tile: <AccountAvatar size={56} />,
       },
       actions: [
-        { id: 'settings', label: 'Settings', icon: 'gearshape', onPress: () => router.push('/settings') },
-        { id: 'history', label: 'History', icon: 'clock', onPress: () => router.push('/history' as never) },
-        ...(signedIn ? [{ id: 'recap', label: 'Your Recap', icon: 'sparkles' as const, onPress: () => router.push('/recap' as never) }] : []),
-        ...(hasMixes() ? [{ id: 'mixes', label: 'Your Mixes', icon: 'square.stack.fill' as const, onPress: () => router.push('/mixes') }] : []),
-        { id: 'downloads', label: 'Downloads', icon: 'arrow.down.circle', onPress: () => router.push('/downloads' as never) },
+        { id: 'settings', label: 'Settings', icon: 'gearshape', onPress: () => go('/settings') },
+        { id: 'history', label: 'History', icon: 'clock', onPress: () => go('/history' as never) },
+        ...(signedIn ? [{ id: 'recap', label: 'Your Recap', icon: 'sparkles' as const, onPress: () => go('/recap' as never) }] : []),
+        ...(hasMixes() ? [{ id: 'mixes', label: 'Your Mixes', icon: 'square.stack.fill' as const, onPress: () => go('/mixes') }] : []),
+        { id: 'downloads', label: 'Downloads', icon: 'arrow.down.circle', onPress: () => go('/downloads' as never) },
         signedIn
           ? confirmAction({ id: 'signout', label: 'Sign out', icon: 'rectangle.portrait.and.arrow.right', title: 'Sign out?', text: 'This removes the YouTube Music rows from your library and returns to anonymous mode. Local likes, playlists and downloads stay.', confirmLabel: 'Sign out', onConfirm: () => void signOut() })
-          : { id: 'signin', label: 'Sign in', icon: 'person.crop.circle', onPress: () => router.push('/signin') },
+          : { id: 'signin', label: 'Sign in', icon: 'person.crop.circle', onPress: () => go('/signin') },
       ],
     });
   return (
@@ -54,25 +55,8 @@ export function AvatarMenu() {
   );
 }
 
-/** Round clock button on the right of the Home and Search title rows: opens History. Same size as the avatar. */
-export function HistoryButton() {
-  const { theme } = useUnistyles();
-  return (
-    <Pressable style={styles.avatar} onPress={() => router.push('/history' as never)} accessibilityRole="button" accessibilityLabel="History">
-      <Icon name="clock" size={18} tintColor={theme.colors.text} />
-    </Pressable>
-  );
-}
-
-/** Round gear button (Home title row): opens Settings. Same size as the avatar. */
-export function SettingsButton() {
-  const { theme } = useUnistyles();
-  return (
-    <Pressable style={styles.avatar} onPress={() => router.push('/settings')} accessibilityRole="button" accessibilityLabel="Settings">
-      <Icon name="gearshape" size={18} tintColor={theme.colors.text} />
-    </Pressable>
-  );
-}
+/** Clock button on the right of the Home title row: opens History. */
+export const HistoryButton = () => <HeaderButton name="clock" label="History" onPress={() => go('/history' as never)} />;
 
 const styles = StyleSheet.create((theme) => ({
   photo: { backgroundColor: theme.colors.surfaceHigh },

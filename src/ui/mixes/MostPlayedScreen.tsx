@@ -6,10 +6,10 @@ import type { Counted, CountedArtist } from '../../db/plays';
 import { defaultPeriod, listened, mostPlayed, mostPlayedArtists, type Period } from '../../mixes';
 import { listenedText } from '../../mixes/pick';
 import { Artwork } from '../Artwork';
-import { Chip } from '../Controls';
+import { Chip, ChipDivider, ChipRow } from '../Controls';
 import { songCount } from '../DownloadRows';
-import { Header, Screen, useScreenTop } from '../Layout';
-import { openArtist } from '../nav';
+import { Header, Screen, useTabTop } from '../Layout';
+import { openItem } from '../nav';
 import { playSong } from '../playSong';
 import { AnimatedFlashList, useScrollY } from '../scroll';
 import { EmptyState } from '../States';
@@ -28,7 +28,7 @@ type Row = { type: 'song'; song: Counted } | { type: 'artist'; artist: CountedAr
 /** Most played songs and artists of the last week, month or year, with their counts. */
 export function MostPlayedScreen() {
   const { scrollY, onScroll } = useScrollY();
-  const topInset = useScreenTop('header');
+  const topInset = useTabTop(true);
   const [period, setPeriod] = useState<Period>(defaultPeriod);
   const [artists, setArtists] = useState(false);
   const p = PERIODS.find((x) => x.key === period)!;
@@ -48,16 +48,6 @@ export function MostPlayedScreen() {
         contentContainerStyle={styles.list}
         ListHeaderComponent={
           <View style={[styles.head, { paddingTop: topInset }]}>
-            <View style={styles.chips}>
-              {PERIODS.map((x) => <Chip key={x.key} label={x.label} selected={x.key === period} onPress={() => setPeriod(x.key)} />)}
-              <View style={styles.flex} />
-              <Pressable style={styles.tab} onPress={() => setArtists(false)} accessibilityRole="tab" accessibilityState={{ selected: !artists }}>
-                <Text style={[styles.tabText, !artists && styles.tabOn]}>Songs</Text>
-              </Pressable>
-              <Pressable style={styles.tab} onPress={() => setArtists(true)} accessibilityRole="tab" accessibilityState={{ selected: artists }}>
-                <Text style={[styles.tabText, artists && styles.tabOn]}>Artists</Text>
-              </Pressable>
-            </View>
             {songs.length ? (
               <>
                 <Text style={styles.total}>{listenedText(seconds)}</Text>
@@ -73,7 +63,7 @@ export function MostPlayedScreen() {
           item.type === 'song' ? (
             <TrackRow track={item.song.track} index={index} showDuration={false} detail={plays(item.song.plays)} onPress={() => playSong(tracks, index, { source, sourceName: p.name })} />
           ) : (
-            <Pressable style={styles.artist} onPress={() => openArtist(item.artist.id)} accessibilityRole="button" accessibilityLabel={`${index + 1}. ${item.artist.name}, ${plays(item.artist.plays)}`}>
+            <Pressable style={({ pressed }) => [styles.artist, pressed && styles.pressed]} onPress={() => openItem({ kind: 'artist', id: item.artist.id, name: item.artist.name, artwork: item.artist.artwork })} accessibilityRole="button" accessibilityLabel={`${index + 1}. ${item.artist.name}, ${plays(item.artist.plays)}`}>
               <Text style={styles.rank}>{index + 1}</Text>
               <Artwork art={item.artist.artwork} size={48} round />
               <View style={styles.flex}>
@@ -84,7 +74,14 @@ export function MostPlayedScreen() {
           )
         }
       />
-      <Header title="Most played" scrollY={scrollY} back inline />
+      <Header title="Most played" scrollY={scrollY} back inline bar={
+        <ChipRow>
+          {PERIODS.map((x) => <Chip key={x.key} label={x.label} selected={x.key === period} onPress={() => setPeriod(x.key)} />)}
+          <ChipDivider />
+          <Chip label="Songs" selected={!artists} onPress={() => setArtists(false)} />
+          <Chip label="Artists" selected={artists} onPress={() => setArtists(true)} />
+        </ChipRow>
+      } />
     </Screen>
   );
 }
@@ -93,12 +90,9 @@ const styles = StyleSheet.create((theme) => ({
   list: { paddingBottom: theme.spacing.xl },
   head: { paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
   flex: { flex: 1 },
-  chips: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
-  tab: { minHeight: 44, justifyContent: 'center', paddingHorizontal: theme.spacing.xs },
-  tabText: { color: theme.colors.textSecondary, ...theme.typography.heading },
-  tabOn: { color: theme.colors.text },
-  total: { color: theme.colors.text, ...theme.typography.display, marginTop: theme.spacing.lg },
+  total: { color: theme.colors.text, ...theme.typography.display },
   sub: { color: theme.colors.textSecondary, ...theme.typography.body },
+  pressed: { opacity: 0.6 },
   artist: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg, paddingVertical: theme.spacing.sm },
   rank: { width: 22, textAlign: 'center', color: theme.colors.textSecondary, ...theme.typography.body },
   name: { color: theme.colors.text, ...theme.typography.bodyLarge },

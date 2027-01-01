@@ -17,7 +17,7 @@ import { useStreamInfo } from '../youtube/resolver/streamInfo';
 import { applyQuality } from '../video/quality';
 import StreamProxy from '../../modules/stream-proxy';
 import { Icon, type IconName } from './icons';
-import { LAYOUT_LABELS, LAYOUTS, layoutForSwitch, type TvLayout } from './layout';
+import { LAYOUT_LABELS, LAYOUTS, layoutForSwitch, showsLyrics, type TvLayout } from './layout';
 import { lastVideoLyrics, setTvLayout, tvLayout } from './playerPrefs';
 import { watchVideo } from '../video/controller';
 import { Focusable } from './ui';
@@ -35,17 +35,21 @@ function useSlide(): Animated.Value {
   return v;
 }
 
-/** The Layout picker: six options with icons; the saved layout is ticked and focused first. */
-export function LayoutPicker({ value, onPick }: { value: TvLayout; onPick: (l: TvLayout) => void }) {
+/**
+ * The Layout picker: six options with icons; the layout on screen is ticked and focused first. With `noLyrics` (the reason) the ones
+ * with lyrics are dimmed and skipped by the D-pad; `value` is never one of them then.
+ */
+export function LayoutPicker({ value, noLyrics, onPick }: { value: TvLayout; noLyrics?: string; onPick: (l: TvLayout) => void }) {
   const pal = usePalette();
   const a = useSlide();
+  const off = (l: TvLayout) => !!noLyrics && showsLyrics(l);
   return (
     <Animated.View
       style={[st.picker, { opacity: a, transform: [{ translateY: a.interpolate({ inputRange: [0, 1], outputRange: [24, 0] }) }] }]}
       accessibilityViewIsModal>
       <Text style={st.pickerTitle}>Layout</Text>
       {LAYOUTS.map((l) => (
-        <Focusable key={l} preferred={l === value} onPress={() => onPick(l)} label={LAYOUT_LABELS[l]} scale={1.03} style={st.opt} focusedStyle={st.optOn}>
+        <Focusable key={l} preferred={l === value} disabled={off(l)} onPress={() => !off(l) && onPick(l)} label={LAYOUT_LABELS[l]} scale={1.03} wrapStyle={off(l) && st.optOff} style={st.opt} focusedStyle={st.optOn}>
           {(f) => (
             <>
               <Icon name={LAYOUT_ICONS[l]} size={32} color={f ? '#000' : '#fff'} />
@@ -55,6 +59,7 @@ export function LayoutPicker({ value, onPick }: { value: TvLayout; onPick: (l: T
           )}
         </Focusable>
       ))}
+      {noLyrics ? <Text style={st.pickerNote}>{noLyrics}</Text> : null}
     </Animated.View>
   );
 }
@@ -199,6 +204,8 @@ const st = StyleSheet.create({
   picker: { position: 'absolute', right: tv.gutter, bottom: 190, width: 520, borderRadius: 22, padding: 14, gap: 6, backgroundColor: 'rgba(24,24,28,0.98)', borderWidth: 1, borderColor: 'rgba(255,255,255,0.14)' },
   pickerTitle: { color: tv.textDim, fontFamily: tv.font.bold, fontSize: 20, letterSpacing: 1.5, marginLeft: 16, marginTop: 6, marginBottom: 4, textTransform: 'uppercase' },
   opt: { flexDirection: 'row', alignItems: 'center', gap: 18, minHeight: 64, paddingHorizontal: 18, borderRadius: 14, backgroundColor: 'rgba(255,255,255,0.06)' },
+  optOff: { opacity: 0.4 },
+  pickerNote: { color: tv.textDim, fontFamily: tv.font.medium, fontSize: 22, marginHorizontal: 16, marginVertical: 6 },
   optOn: { backgroundColor: '#fff' },
   optSub: { color: tv.textDim, fontFamily: tv.font.medium, fontSize: 18 },
   optText: { flex: 1, color: '#fff', fontFamily: tv.font.bold, fontSize: 26 },

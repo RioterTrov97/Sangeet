@@ -100,15 +100,20 @@ def prepare_build(type: "appstore")
   match(type: type, readonly: !adhoc, force_for_new_devices: adhoc, api_key: lane_context[SharedValues::APP_STORE_CONNECT_API_KEY])
   profile = lane_context[SharedValues::MATCH_PROVISIONING_PROFILE_MAPPING]
   project = "ios/Sangeet.xcodeproj"
-  update_code_signing_settings(
-    use_automatic_signing: false,
-    path: project,
-    team_id: ENV["APPLE_TEAM"],
-    code_sign_identity: "Apple Distribution",
-    profile_name: profile[bundle_id],
-    bundle_identifier: bundle_id,
-    targets: ["Sangeet"]
-  )
+  targets = { "Sangeet" => bundle_id }
+  targets["SangeetWidgets"] = "#{bundle_id}.widgets" unless ENV["SANGEET_WIDGETS"] == "0"
+  targets.each do |target, id|
+    UI.user_error!("No profile for the #{target} target; run scripts/testflight.sh certs") unless profile[id]
+    update_code_signing_settings(
+      use_automatic_signing: false,
+      path: project,
+      team_id: ENV["APPLE_TEAM"],
+      code_sign_identity: "Apple Distribution",
+      profile_name: profile[id],
+      bundle_identifier: id,
+      targets: [target]
+    )
+  end
   version = get_version_number(xcodeproj: project, target: "Sangeet")
   latest = latest_testflight_build_number(version: version, initial_build_number: 0)
   # A build Apple rejected during processing never shows up in TestFlight, but its number is still used, so also go past

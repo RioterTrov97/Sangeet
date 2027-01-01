@@ -40,6 +40,7 @@ export default function RootLayout() {
             <Stack.Screen name="playlist/[id]" />
             <Stack.Screen name="liked" />
             <Stack.Screen name="settings" />
+            <Stack.Screen name="settings/[page]" />
             <Stack.Screen name="history" />
             <Stack.Screen name="downloads" />
             <Stack.Screen name="downloaded" />

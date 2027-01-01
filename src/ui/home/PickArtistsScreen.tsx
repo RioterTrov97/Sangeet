@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 import { useDeferredValue, useEffect, useMemo, useState } from 'react';
-import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, TextInput, useWindowDimensions, View } from 'react-native';
+import { FlatList, KeyboardAvoidingView, Platform, Pressable, Text, useWindowDimensions, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
@@ -9,11 +9,13 @@ import { followedArtists, isFollowing, toggleFollow } from '../../library/store'
 import type { Artist, MusicItem } from '../../youtube/models';
 import { useCharts, useSearchType } from '../../youtube/queries';
 import { Artwork } from '../Artwork';
-import { IconButton } from '../Controls';
 import { tap } from '../haptic';
 import { Icon } from '../Icon';
 import { Screen } from '../Layout';
 import { EmptyState, ErrorState, Skeleton } from '../States';
+import { HeaderButton } from '../Controls';
+import { layout } from '../theme';
+import { SearchField } from '../SearchField';
 
 const COLS = 3;
 const SEARCH_DELAY = 350;
@@ -72,16 +74,14 @@ export function PickArtistsScreen() {
     <Screen top="safe" glow={false}>
       <KeyboardAvoidingView style={styles.fill} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.bar}>
-          <IconButton name="chevron.left" label="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
-          <Text style={styles.title} accessibilityRole="header" numberOfLines={1}>
+          <HeaderButton name="chevron.left" label="Back" onPress={() => (router.canGoBack() ? router.back() : router.replace('/'))} />
+          <Text style={styles.title} accessibilityRole="header" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.75}>
             Pick artists you like
           </Text>
         </View>
         <Text style={styles.lead}>Choose a few. You can change them any time.</Text>
         <View style={styles.field}>
-          <Icon name="magnifyingglass" size={18} tintColor={theme.colors.textSecondary} />
-          <TextInput style={styles.input} value={text} onChangeText={setText} placeholder="Search artists" placeholderTextColor={theme.colors.textSecondary} accessibilityLabel="Search artists" autoCorrect={false} returnKeyType="search" />
-          {text ? <IconButton name="xmark.circle.fill" size={18} color={theme.colors.textSecondary} label="Clear search" onPress={() => setText('')} /> : null}
+          <SearchField value={text} onChange={setText} placeholder="Search artists" />
         </View>
         <FlatList
           data={artists}
@@ -143,11 +143,10 @@ function Face({ artist, size, on, onPress }: { artist: Artist; size: number; on:
 
 const styles = StyleSheet.create((theme) => ({
   fill: { flex: 1 },
-  bar: { height: 56, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
-  title: { flex: 1, color: theme.colors.text, ...theme.typography.title },
+  bar: { height: layout.headerBar, flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
+  title: { flex: 1, color: theme.colors.text, ...theme.typography.display },
   lead: { color: theme.colors.textSecondary, ...theme.typography.body, paddingHorizontal: theme.spacing.lg },
-  field: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, height: 48, marginTop: theme.spacing.lg, marginHorizontal: theme.spacing.lg, paddingHorizontal: theme.spacing.lg, borderRadius: 24, backgroundColor: '#363636' },
-  input: { flex: 1, color: theme.colors.text, ...theme.typography.bodyLarge, lineHeight: undefined },
+  field: { flexDirection: 'row', marginTop: theme.spacing.lg, paddingHorizontal: theme.spacing.lg },
   grid: { paddingVertical: theme.spacing.xl, gap: theme.spacing.xl },
   row: { gap: theme.spacing.lg, paddingHorizontal: theme.spacing.lg },
   skel: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.lg, rowGap: 54, paddingHorizontal: theme.spacing.lg },

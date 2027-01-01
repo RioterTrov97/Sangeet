@@ -1,20 +1,16 @@
-import { router } from 'expo-router';
-
-import { playTracks, type PlayOpts } from '../player';
-import { isPlayerOpen } from './playerOpen';
+import type { PlayOpts } from '../player';
 import type { Track } from '../youtube/models';
-
-let lastOpen = 0;
+import { itemSubtitle } from './itemText';
+import { openPlaying } from './opening';
 
 /**
- * A user tapping one song: starts it (the list queues behind it) and opens the full player. Play / Shuffle buttons and
- * the round play button keep calling `playTracks` directly and stay on the page. Also right when controlling a TV (the
- * player shows the remote state).
+ * A user tapping one song: opens the full player on it at once and starts it (the list queues behind it). Play
+ * buttons on cards and rows, and "Play all", use it too. Play / Shuffle at the top of an open album, artist or playlist call
+ * `playTracks` directly and stay on the page. Also right when controlling a TV
+ * (the player shows the remote state).
  */
 export function playSong(tracks: Track[], index: number, opts?: PlayOpts): void {
-  void playTracks(tracks, index, opts);
-  const now = Date.now();
-  if (isPlayerOpen() || now - lastOpen < 800) return;
-  lastOpen = now;
-  router.push('/player');
+  const track = tracks[index];
+  if (!track) return;
+  openPlaying({ title: track.title, subtitle: itemSubtitle(track), art: track.artwork, track }, () => ({ tracks, index, opts }));
 }

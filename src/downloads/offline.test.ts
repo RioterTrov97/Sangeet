@@ -1,5 +1,5 @@
 import type { Track } from '../youtube/models';
-import { offlineFailurePlan, offlineSongs, offlineTopUp } from './offline';
+import { nextPlayable, offlineFailurePlan, offlineSongs, offlineTopUp } from './offline';
 
 describe('offlineFailurePlan', () => {
   it('keeps the normal handling for a track available offline', () => {
@@ -13,6 +13,20 @@ describe('offlineFailurePlan', () => {
   it('waits to start a song that never started (never skips it)', () => {
     expect(offlineFailurePlan({ availableOffline: false, positionSec: 0 })).toBe('start');
     expect(offlineFailurePlan({ availableOffline: false, positionSec: 0.4 })).toBe('start');
+  });
+});
+
+describe('nextPlayable', () => {
+  const queue = ['a', 'b', 'c', 'd'].map((id) => ({ id, title: id }) as Track);
+  const has = (...ids: string[]) => (id: string) => ids.includes(id);
+  it('passes songs that are gone, in the direction of the move', () => {
+    expect(nextPlayable({ queue, from: 0, to: 1, savedQueue: true, available: has('a', 'd') })).toBe(3);
+    expect(nextPlayable({ queue, from: 3, to: 2, savedQueue: true, available: has('a', 'd') })).toBe(0);
+  });
+  it('leaves a saved song, another kind of queue and a queue with nothing left alone', () => {
+    expect(nextPlayable({ queue, from: 0, to: 1, savedQueue: true, available: has('b') })).toBe(-1);
+    expect(nextPlayable({ queue, from: 0, to: 1, savedQueue: false, available: has('d') })).toBe(-1);
+    expect(nextPlayable({ queue, from: 0, to: 1, savedQueue: true, available: has('a') })).toBe(-1);
   });
 });
 

@@ -11,6 +11,17 @@ export function offlineFailurePlan(a: { availableOffline: boolean; positionSec: 
   return a.positionSec >= 1 ? 'continue' : 'start';
 }
 
+/**
+ * Offline in a queue of saved songs, one of them can be gone by its turn (automatic songs make room for newer ones). Returns the
+ * index of the nearest song that still plays, going on in the direction of the move, or -1 to wait for the network as usual.
+ */
+export function nextPlayable(a: { queue: readonly Track[]; from: number; to: number; savedQueue: boolean; available: (id: string) => boolean }): number {
+  if (!a.savedQueue || a.available(a.queue[a.to]?.id ?? '')) return -1;
+  const step = a.to < a.from ? -1 : 1;
+  for (let i = a.to + step; i >= 0 && i < a.queue.length; i += step) if (a.available(a.queue[i].id)) return i;
+  return -1;
+}
+
 /** The songs to offer while offline (downloads first, then automatically saved songs, then songs from this iPhone), each once. */
 export function offlineSongs(downloaded: readonly Track[], saved: readonly Track[], local: readonly Track[] = []): Track[] {
   const seen = new Set<string>();

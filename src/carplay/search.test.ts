@@ -10,7 +10,6 @@ function setup(over: Partial<CarSearchDeps> = {}) {
     search: jest.fn(async (q: string): Promise<Track[]> => [t(`${q}1`), t(`${q}2`)]),
     offlineSongs: () => [t('d1', 'Yellow', 'Coldplay')],
     isOffline: jest.fn(() => false),
-    recent: () => ['adele'],
     remember: jest.fn(),
     play: jest.fn(async (_t: Track) => {}),
     showNowPlaying: jest.fn(),
@@ -35,7 +34,7 @@ describe('CarPlay keyboard search', () => {
     expect(d.search).toHaveBeenCalledTimes(1);
     expect(d.search).toHaveBeenCalledWith('yell');
     expect(d.resolve).toHaveBeenCalledTimes(1);
-    expect(d.resolve).toHaveBeenCalledWith('b', [expect.objectContaining({ id: 'song:yell1' }), expect.objectContaining({ id: 'song:yell2' })]);
+    expect(d.resolve).toHaveBeenCalledWith('b', [expect.objectContaining({ id: 'song:yell1' })]);
   });
 
   it('drops a slow answer to an older query', async () => {
@@ -53,21 +52,11 @@ describe('CarPlay keyboard search', () => {
     expect(d.play).toHaveBeenCalledWith(expect.objectContaining({ id: 'new' }));
   });
 
-  it('shows the Siri tip for an empty field without recent searches, only where Siri works', () => {
-    const { d, s } = setup({ recent: () => [], siri: true });
-    s.onQuery('a', '');
-    expect(d.resolve).toHaveBeenCalledWith('a', [expect.objectContaining({ id: '', title: expect.stringContaining('Hey Siri') })]);
-    const off = setup({ recent: () => [] });
-    off.s.onQuery('a', '');
-    expect(off.d.resolve).toHaveBeenCalledWith('a', []);
-  });
-
-  it('shows recent searches for an empty field, and plays the top song of one', async () => {
+  it('an empty field has no rows: they would cover the keyboard and take its taps', () => {
     const { d, s } = setup();
     s.onQuery('a', '  ');
-    expect(d.resolve).toHaveBeenCalledWith('a', [expect.objectContaining({ id: 'recent:adele' })]);
-    await s.onSelect('sel', 'recent:adele');
-    expect(d.play).toHaveBeenCalledWith(expect.objectContaining({ id: 'adele1' }));
+    expect(d.resolve).toHaveBeenCalledWith('a', []);
+    expect(MAX_RESULTS).toBe(1);
   });
 
   it('says so when nothing is found, on failure and on timeout, with rows that cannot be played', async () => {
@@ -97,7 +86,7 @@ describe('CarPlay keyboard search', () => {
     const { d, s } = setup();
     s.onQuery('a', 'hello');
     await settle();
-    await s.onSelect('ok', 'song:hello2');
+    await s.onSelect('ok', 'song:hello1');
     expect(d.remember).toHaveBeenCalledWith('hello');
     expect(d.showNowPlaying).toHaveBeenCalled();
     d.play.mockRejectedValueOnce(new Error('boom'));
@@ -114,6 +103,16 @@ describe('CarPlay keyboard search', () => {
     await s.onSubmit('hello ');
     expect(d.search).toHaveBeenCalledTimes(1);
     expect(d.showResults).toHaveBeenCalledWith('hello', [expect.objectContaining({ id: 'hello1' }), expect.objectContaining({ id: 'hello2' })]);
+  });
+
+  it('a recent search is remembered as the newest and its songs are kept for playing', async () => {
+    const { d, s } = setup();
+    expect((await s.results('hello')).map((x) => x.id)).toEqual(['hello1', 'hello2']);
+    await s.find('hello');
+    expect(d.search).toHaveBeenCalledTimes(1);
+    expect(d.remember).toHaveBeenCalledWith('hello');
+    d.search.mockRejectedValueOnce(new Error('no answer'));
+    await expect(s.results('other')).rejects.toThrow('no answer');
   });
 
   it('caps the rows', async () => {

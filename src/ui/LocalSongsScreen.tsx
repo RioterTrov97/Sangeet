@@ -1,6 +1,5 @@
-import { Icon } from './Icon';
 import { useMemo } from 'react';
-import { Pressable, Text, View } from 'react-native';
+import { View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useLocalTracks } from '../local';
@@ -13,6 +12,8 @@ import { AnimatedFlashList, useScrollY } from './scroll';
 import { EmptyState } from './States';
 import { TrackRow } from './TrackRow';
 import { DEVICE, EMPTY_BODY, ON_THIS_DEVICE } from '../local/wording';
+import { Pill, PlayBar } from './Controls';
+import { layout } from './theme';
 
 type Row = { type: 'playbar' } | { type: 'import' } | { type: 'song'; track: Track };
 
@@ -31,7 +32,7 @@ export function LocalSongsScreen() {
         data={rows}
         onScroll={onScroll}
         scrollEventThrottle={16}
-        contentContainerStyle={[styles.content, { paddingTop: topInset }]}
+        contentContainerStyle={[styles.content, { paddingTop: topInset + layout.heroGap }]}
         keyExtractor={(r: Row, i: number) => (r.type === 'song' ? r.track.id : `${r.type}-${i}`)}
         getItemType={(r: Row) => r.type}
         ListEmptyComponent={
@@ -45,26 +46,8 @@ export function LocalSongsScreen() {
           />
         }
         renderItem={({ item: r }: { item: Row }) => {
-          if (r.type === 'playbar')
-            return (
-              <View style={styles.playbar}>
-                <Pressable style={[styles.bigPill, styles.bigPillOn]} onPress={() => void playTracks(songs, 0, { source: SOURCE, sourceName: ON_THIS_DEVICE })} accessibilityRole="button" accessibilityLabel="Play">
-                  <Icon name="play.fill" size={16} tintColor="#000" />
-                  <Text style={styles.bigPillOnText}>Play</Text>
-                </Pressable>
-                <Pressable style={styles.bigPill} onPress={() => void playTracks(songs, 0, { source: SOURCE, sourceName: ON_THIS_DEVICE, shuffle: true })} accessibilityRole="button" accessibilityLabel="Shuffle">
-                  <Icon name="shuffle" size={16} tintColor="#fff" />
-                  <Text style={styles.bigPillText}>Shuffle</Text>
-                </Pressable>
-              </View>
-            );
-          if (r.type === 'import')
-            return (
-              <Pressable style={styles.import} onPress={() => void importSongsFromFiles()} accessibilityRole="button" accessibilityLabel="Import songs">
-                <Icon name="square.and.arrow.down" size={16} tintColor="#fff" />
-                <Text style={styles.importText}>Import songs</Text>
-              </Pressable>
-            );
+          if (r.type === 'playbar') return <PlayBar onPlay={(shuffle) => void playTracks(songs, 0, { source: SOURCE, sourceName: ON_THIS_DEVICE, shuffle })} />;
+          if (r.type === 'import') return <View style={styles.import}><Pill icon="square.and.arrow.down" label="Import songs" onPress={() => void importSongsFromFiles()} /></View>;
           return <TrackRow track={r.track} onPress={() => playSong(songs, Math.max(0, songs.findIndex((t) => t.id === r.track.id)), { source: SOURCE })} />;
         }}
       />
@@ -75,11 +58,5 @@ export function LocalSongsScreen() {
 
 const styles = StyleSheet.create((theme) => ({
   content: { paddingBottom: theme.spacing.xxl },
-  playbar: { flexDirection: 'row', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
-  bigPill: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing.sm, height: 44, borderRadius: 22, backgroundColor: theme.colors.surfaceElevated },
-  bigPillOn: { backgroundColor: '#fff' },
-  bigPillOnText: { color: '#000', ...theme.typography.heading },
-  bigPillText: { color: theme.colors.text, ...theme.typography.heading },
-  import: { flexDirection: 'row', alignItems: 'center', alignSelf: 'flex-start', gap: theme.spacing.sm, marginHorizontal: theme.spacing.lg, marginBottom: theme.spacing.sm, paddingHorizontal: theme.spacing.lg, height: 40, borderRadius: 20, backgroundColor: theme.colors.surfaceElevated },
-  importText: { color: theme.colors.text, ...theme.typography.body },
+  import: { flexDirection: 'row', paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
 }));

@@ -17,8 +17,8 @@ export function ProgressRing({ fraction, size = 22, color, track }: { fraction: 
   );
 }
 
-const pillStyle = { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)' } as const;
-const pillText = { color: '#fff', fontFamily: 'Figtree_700Bold', fontSize: 14, lineHeight: 18 } as const;
+const pillStyle = { flexDirection: 'row', alignItems: 'center', gap: 6, height: 36, paddingHorizontal: 14, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.14)' } as const;
+const pillText = { color: '#fff', fontFamily: 'Figtree_500Medium', fontSize: 14, lineHeight: 20 } as const;
 
 export type DlStatus = { fraction: number; active: boolean; done: number; failed: number; total: number };
 

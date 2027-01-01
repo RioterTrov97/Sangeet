@@ -55,10 +55,10 @@ function Publisher() {
       ...(videoId !== undefined ? { videoId } : {}),
       ...(tier ? { videoTier: tier, videoKind: videoKindOf(tier) } : {}),
       videoState: vState,
-      lyrics: { kind, offsetMs: userOffsetMs, uncertain: uncertain && usesVideo(resolved), hidden: false } satisfies WireLyrics,
+      lyrics: { kind, offsetMs: userOffsetMs, uncertain: uncertain && usesVideo(resolved), hidden: false, ...(status === 'failed' ? { failed: true } : {}) } satisfies WireLyrics,
       quality: { video: qv, audio: qa },
     };
     if (JSON.stringify(info) !== JSON.stringify(useMirrorInfo.getState().info)) useMirrorInfo.setState({ info });
-  }, [trackId, kind, resolved, videoId, tier, mode, loading, error, userOffsetMs, uncertain, qv, qa]);
+  }, [trackId, kind, status, resolved, videoId, tier, mode, loading, error, userOffsetMs, uncertain, qv, qa]);
   return null;
 }

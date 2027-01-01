@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { Icon } from './Icon';
 import { memo, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
-import { ActivityIndicator, Alert, Pressable, ScrollView, Text, View } from 'react-native';
+import { Alert, Pressable, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import type { DownloadGroup } from '../downloads/manager';
@@ -17,21 +17,21 @@ import { playTracks, togglePlay } from '../player';
 import { getHistory, getPlays, onHistoryChange } from '../player/history';
 import { usePlayerStore } from '../player/store';
 import { getJson, setJson } from '../util/storage';
-import type { Track } from '../youtube/models';
-import { entryKey, entrySheet, entrySource, entryTitle, playEntry, type Entry } from './actions';
+import type { Artist, Track } from '../youtube/models';
+import { entryKey, entrySheet, entrySource, entryTitle, openEntryPlaying, type Entry } from './actions';
 import { Artwork } from './Artwork';
-import { Chip, IconButton } from './Controls';
+import { Chip, ChipRow, HeaderButton, IconButton, Pill, PlayBar } from './Controls';
 import { AvatarMenu } from './AvatarMenu';
 import { useFloatingInset } from './floating';
 import { itemSubtitle } from './itemText';
-import { Screen, TabHeader, useTabTop } from './Layout';
-import { useBusy } from './useBusy';
+import { Screen, SectionTitle, TabHeader, useTabTop } from './Layout';
+import { Touch } from './Touch';
 import { MixTile } from './mixes/MixTile';
 import { MoreButton } from './MoreButton';
-import { openItem } from './nav';
+import { go, openItem, openPlayer } from './nav';
+import { useArtistPicture } from './useArtistPicture';
 import { LikedTile } from './LikedTile';
 import { DownloadGroupRow, useDownloadsData } from './DownloadRows';
-import { SearchField } from './SearchField';
 import { PlaylistCover } from './PlaylistCover';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { openActionSheet } from './sheet';
@@ -40,6 +40,7 @@ import { openSpotifyImport } from './SpotifyImport';
 import { EmptyState } from './States';
 import { TrackRow } from './TrackRow';
 import { DEVICE } from '../local/wording';
+import { SearchBar } from './SearchField';
 
 export { LikedTile } from './LikedTile';
 
@@ -56,7 +57,7 @@ const PREFS = 'library.prefs';
 
 type Row =
   | { type: 'entry'; entry: Entry; sub: string; pinned: boolean }
-  | { type: 'header'; title: string; sub?: string }
+  | { type: 'header'; title: string }
   | { type: 'playbar'; tracks: Track[]; source: string; name: string }
   | { type: 'song'; track: Track; list: Track[]; source: string }
   | { type: 'mixes' }
@@ -221,8 +222,10 @@ export function LibraryScreen() {
         left={<AvatarMenu />}
         right={
           <>
-            <IconButton name="magnifyingglass" label="Search your library" active={searching} onPress={() => (searching ? closeSearch() : setSearching(true))} />
-            <Pressable
+            <HeaderButton name="magnifyingglass" label="Search your library" active={searching} onPress={() => (searching ? closeSearch() : setSearching(true))} />
+            <HeaderButton
+              name="plus"
+              label="Create or import a playlist"
               onPress={() =>
                 openActionSheet({
                   actions: [
@@ -232,26 +235,18 @@ export function LibraryScreen() {
                   ],
                 })
               }
-              accessibilityRole="button"
-              accessibilityLabel="Create or import a playlist">
-              <Icon name="plus" size={22} tintColor={theme.colors.text} />
-            </Pressable>
+            />
           </>
         }
         bar={
           searching ? (
-            <View style={styles.searchRow}>
-              <SearchField value={query} onChange={setQuery} placeholder={filter === 'downloads' ? 'Search downloads' : 'Search your library'} autoFocus />
-              <Pressable hitSlop={8} onPress={closeSearch} accessibilityRole="button" accessibilityLabel="Cancel search">
-                <Text style={styles.cancel}>Cancel</Text>
-              </Pressable>
-            </View>
+            <SearchBar value={query} onChange={setQuery} placeholder={filter === 'downloads' ? 'Search downloads' : 'Search your library'} onCancel={closeSearch} />
           ) : (
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+            <ChipRow>
               {FILTERS.map((f) => (
                 <Chip key={f.label} label={f.label} selected={filter === f.key} onPress={() => setFilter(filter === f.key ? null : f.key)} />
               ))}
-            </ScrollView>
+            </ChipRow>
           )
         }
       />
@@ -279,8 +274,8 @@ export function LibraryScreen() {
         }
         ListFooterComponent={q || filter === 'songs' || filter === 'downloads' ? null : (
           <View style={styles.quick}>
-            <Pill icon="plus" label="Playlist" onPress={newPlaylist} />
-            <Pill icon="square.and.arrow.down" label="Import" onPress={openSpotifyImport} />
+            <Pill icon="plus" label="Playlist" a11y="New playlist" onPress={newPlaylist} />
+            <Pill icon="square.and.arrow.down" label="Import" a11y="Import from Spotify" onPress={openSpotifyImport} />
           </View>
         )}
         key={showGrid ? 'grid' : 'list'}
@@ -289,7 +284,7 @@ export function LibraryScreen() {
         keyExtractor={rowKey}
         getItemType={(r: Row) => r.type}
         contentContainerStyle={[showGrid ? styles.gridContent : styles.listContent, { paddingTop: top, paddingBottom: floatInset }]}
-        renderItem={({ item: r }: { item: Row }) => <RowView row={r} grid={showGrid} />}
+        renderItem={({ item: r, index }: { item: Row; index: number }) => <RowView row={r} grid={showGrid} first={index === 0} />}
         ListEmptyComponent={
           q ? (
             <EmptyState icon="magnifyingglass" title={`No matches for "${q}"`} body={filter === 'downloads' ? 'Searches only what is saved on this device.' : `Searches your liked songs, saved albums, playlists, artists, downloads and songs from this ${DEVICE}.`} />
@@ -308,16 +303,6 @@ export function LibraryScreen() {
   );
 }
 
-function Pill({ icon, label, onPress }: { icon: 'plus' | 'square.and.arrow.down'; label: string; onPress: () => void }) {
-  const { theme } = useUnistyles();
-  return (
-    <Pressable style={styles.pill} onPress={onPress} accessibilityRole="button" accessibilityLabel={label === 'Import' ? 'Import from Spotify' : `New ${label.toLowerCase()}`}>
-      <Icon name={icon} size={16} tintColor={theme.colors.text} />
-      <Text style={styles.pillText}>{label}</Text>
-    </Pressable>
-  );
-}
-
 const rowKey = (r: Row, i: number) => {
   switch (r.type) {
     case 'entry': return entryKey(r.entry);
@@ -329,12 +314,18 @@ const rowKey = (r: Row, i: number) => {
 };
 
 const openEntry = (e: Entry) => {
-  if (e.kind === 'liked') router.push('/liked');
-  else if (e.kind === 'downloads') router.push('/downloads' as never);
-  else if (e.kind === 'device') router.push('/on-device' as never);
-  else if (e.kind === 'local') router.push({ pathname: '/local/[id]', params: { id: e.pl.id } });
+  if (e.kind === 'liked') go('/liked');
+  else if (e.kind === 'downloads') go('/downloads' as never);
+  else if (e.kind === 'device') go('/on-device' as never);
+  else if (e.kind === 'local') go({ pathname: '/local/[id]', params: { id: e.pl.id } });
   else openItem(e);
 };
+
+/** The same picture as at the top of the artist's page. */
+function ArtistArt({ artist, size }: { artist: Artist; size: number }) {
+  const picture = useArtistPicture(artist.id, true);
+  return <Artwork art={picture ?? artist.artwork} before={artist.artwork} size={size} round />;
+}
 
 function EntryArt({ entry, size }: { entry: Entry; size: number }) {
   const { theme } = useUnistyles();
@@ -355,7 +346,8 @@ function EntryArt({ entry, size }: { entry: Entry; size: number }) {
       );
     case 'local': return <PlaylistCover art={entry.pl.art} size={size} />;
     case 'track': return <Artwork art={entry.artwork} size={size} />;
-    default: return <Artwork art={entry.artwork} size={size} round={entry.kind === 'artist'} />;
+    case 'artist': return <ArtistArt artist={entry} size={size} />;
+    default: return <Artwork art={entry.artwork} size={size} />;
   }
 }
 
@@ -363,42 +355,41 @@ function EntryArt({ entry, size }: { entry: Entry; size: number }) {
 function PlayCircle({ entry }: { entry: Entry }) {
   const source = entrySource(entry);
   const state = usePlayerStore((s) => (s.source === source ? (s.status === 'playing' || s.status === 'buffering' ? 2 : 1) : 0));
-  const [busy, run] = useBusy();
+  const play = () => {
+    if (!state) return openEntryPlaying(entry);
+    void togglePlay();
+    if (state === 1) openPlayer();
+  };
   return (
     <Pressable
-      style={styles.playCircle}
+      style={({ pressed }) => [styles.playCircle, pressed && styles.pressed]}
       hitSlop={6}
-      onPress={() => (state ? void togglePlay() : run(() => playEntry(entry)))}
+      onPress={play}
       accessibilityRole="button"
       accessibilityLabel={state === 2 ? `Pause ${entryTitle(entry)}` : `Play ${entryTitle(entry)}`}>
-      {busy ? <ActivityIndicator size="small" color="#000" /> : <Icon name={state === 2 ? 'pause.fill' : 'play.fill'} size={16} tintColor="#000" />}
+      <Icon name={state === 2 ? 'pause.fill' : 'play.fill'} size={16} tintColor="#000" />
     </Pressable>
   );
 }
 
-const RowView = memo(function RowView({ row, grid }: { row: Row; grid: boolean }) {
+const RowView = memo(function RowView({ row, grid, first }: { row: Row; grid: boolean; first?: boolean }) {
   const { theme } = useUnistyles();
   switch (row.type) {
     case 'header':
-      return (
-        <View style={styles.headerRow}>
-          <Text style={styles.header} accessibilityRole="header">{row.title}</Text>
-          {row.sub ? <Text style={styles.headerSub}>{row.sub}</Text> : null}
-        </View>
-      );
+      return <SectionTitle title={row.title} first={first} />;
     case 'mixes': {
       const sub = 'Made from what you play';
-      const open = () => router.push('/mixes');
+      const open = () => go('/mixes');
       if (grid)
         return (
-          <Pressable style={styles.cell} onPress={open} accessibilityRole="button" accessibilityLabel={`Your Mixes, ${sub}`}>
+          <Touch style={styles.cell} onPress={open} accessibilityLabel={`Your Mixes, ${sub}`}>
             <MixTile id="all" size={152} />
             <Text style={styles.rowTitle} numberOfLines={1}>Your Mixes</Text>
             <Text style={styles.rowSub} numberOfLines={1}>{sub}</Text>
-          </Pressable>
+          </Touch>
         );
       return (
-        <Pressable style={styles.row} onPress={open} accessibilityRole="button" accessibilityLabel={`Your Mixes, ${sub}`}>
+        <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={open} accessibilityRole="button" accessibilityLabel={`Your Mixes, ${sub}`}>
           <MixTile id="all" size={60} />
           <View style={styles.text}>
             <Text style={styles.rowTitle} numberOfLines={1}>Your Mixes</Text>
@@ -413,24 +404,13 @@ const RowView = memo(function RowView({ row, grid }: { row: Row; grid: boolean }
     case 'song':
       return <TrackRow track={row.track} onPress={() => playSong(row.list, row.list.findIndex((t) => t.id === row.track.id), { source: row.source })} />;
     case 'playbar':
-      return (
-        <View style={styles.playbar}>
-          <Pressable style={[styles.bigPill, styles.bigPillOn]} onPress={() => void playTracks(row.tracks, 0, { source: row.source, sourceName: row.name })} accessibilityRole="button" accessibilityLabel="Play">
-            <Icon name="play.fill" size={16} tintColor="#000" />
-            <Text style={styles.bigPillOnText}>Play</Text>
-          </Pressable>
-          <Pressable style={styles.bigPill} onPress={() => void playTracks(row.tracks, 0, { source: row.source, sourceName: row.name, shuffle: true })} accessibilityRole="button" accessibilityLabel="Shuffle">
-            <Icon name="shuffle" size={16} tintColor={theme.colors.text} />
-            <Text style={styles.bigPillText}>Shuffle</Text>
-          </Pressable>
-        </View>
-      );
+      return <PlayBar onPlay={(shuffle) => void playTracks(row.tracks, 0, { source: row.source, sourceName: row.name, shuffle })} />;
     case 'entry': {
       const e = row.entry;
       const title = entryTitle(e);
       if (grid) {
         return (
-          <Pressable style={styles.cell} onPress={() => openEntry(e)} onLongPress={() => entrySheet(e, { library: true })} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${title}, ${row.sub}`}>
+          <Touch style={styles.cell} onPress={() => openEntry(e)} onLongPress={() => entrySheet(e, { library: true })} accessibilityLabel={`${title}, ${row.sub}`}>
             <View style={e.kind === 'artist' ? styles.centered : undefined}>
               <EntryArt entry={e} size={152} />
             </View>
@@ -439,11 +419,11 @@ const RowView = memo(function RowView({ row, grid }: { row: Row; grid: boolean }
               {row.pinned ? <Icon name="pin.fill" size={11} tintColor={theme.colors.accent} /> : null}
               <Text style={[styles.rowSub, styles.flex]} numberOfLines={1}>{row.sub}</Text>
             </View>
-          </Pressable>
+          </Touch>
         );
       }
       return (
-        <Pressable style={styles.row} onPress={() => openEntry(e)} onLongPress={() => entrySheet(e, { library: true })} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${title}, ${row.sub}`}>
+        <Pressable style={({ pressed }) => [styles.row, pressed && styles.pressed]} onPress={() => openEntry(e)} onLongPress={() => entrySheet(e, { library: true })} delayLongPress={350} accessibilityRole="button" accessibilityLabel={`${title}, ${row.sub}`}>
           <EntryArt entry={e} size={60} />
           <View style={styles.text}>
             <Text style={styles.rowTitle} numberOfLines={1}>{title}</Text>
@@ -462,14 +442,12 @@ const RowView = memo(function RowView({ row, grid }: { row: Row; grid: boolean }
 
 const styles = StyleSheet.create((theme) => ({
   chevron: { marginRight: theme.spacing.md },
-  searchRow: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg },
-  cancel: { color: theme.colors.text, ...theme.typography.body },
-  chips: { paddingHorizontal: theme.spacing.lg, alignItems: 'center', gap: theme.spacing.sm },
   toolbar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
   sort: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm },
   sortText: { color: theme.colors.text, ...theme.typography.body },
   listContent: { paddingBottom: theme.spacing.xl },
   gridContent: { paddingHorizontal: theme.spacing.sm, paddingBottom: theme.spacing.xl },
+  pressed: { opacity: 0.6 },
   row: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.md, paddingLeft: theme.spacing.lg, paddingRight: theme.spacing.xs, paddingVertical: theme.spacing.sm },
   text: { flex: 1 },
   flex: { flexShrink: 1 },
@@ -481,16 +459,6 @@ const styles = StyleSheet.create((theme) => ({
   cell: { alignItems: 'flex-start', padding: theme.spacing.sm, gap: 2 },
   centered: { alignSelf: 'center' },
   centerText: { alignSelf: 'center' },
-  headerRow: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', paddingHorizontal: theme.spacing.lg, paddingTop: theme.spacing.lg, paddingBottom: theme.spacing.sm },
-  header: { color: theme.colors.text, ...theme.typography.title },
-  headerSub: { color: theme.colors.textSecondary, ...theme.typography.body },
   likedArt: { borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
-  playbar: { flexDirection: 'row', gap: theme.spacing.md, paddingHorizontal: theme.spacing.lg, paddingBottom: theme.spacing.sm },
-  bigPill: { flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: theme.spacing.sm, height: 44, borderRadius: 22, backgroundColor: theme.colors.surfaceElevated },
-  bigPillOn: { backgroundColor: '#fff' },
-  bigPillOnText: { color: '#000', ...theme.typography.heading },
-  bigPillText: { color: theme.colors.text, ...theme.typography.heading },
   quick: { flexDirection: 'row', justifyContent: 'center', gap: theme.spacing.md, paddingTop: theme.spacing.lg },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: theme.spacing.sm, paddingHorizontal: theme.spacing.lg, height: 40, borderRadius: 20, backgroundColor: theme.colors.surfaceElevated },
-  pillText: { color: theme.colors.text, ...theme.typography.body },
 }));

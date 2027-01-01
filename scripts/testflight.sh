@@ -104,7 +104,7 @@ native() {
   { cat package-lock.json app.config.ts; node -p "require('./package.json').version"; find plugins patches -type f 2>/dev/null | sort | xargs cat 2>/dev/null;
     find modules -type f \( -path "*/ios/*" -o -path "*/android/*" -o -name "expo-module.config.json" -o -name "plugin*" -o -name "app.plugin.js" \) \
       -not -path "*/build/*" -not -path "*/.gradle/*" | sort | xargs cat 2>/dev/null
-    echo "testflight $SANGEET_FREE_TEAM $SANGEET_CARPLAY $APPLE_TEAM $SANGEET_BUNDLE_ID"; } | shasum | cut -c1-16
+    echo "testflight $SANGEET_FREE_TEAM $SANGEET_CARPLAY ${SANGEET_WIDGETS:-} $APPLE_TEAM $SANGEET_BUNDLE_ID"; } | shasum | cut -c1-16
 }
 
 if [ "$(cat .stamp-npm 2>/dev/null)" != "$(stamp)" ] || [ ! -d node_modules ]; then

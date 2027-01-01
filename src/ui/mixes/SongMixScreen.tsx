@@ -52,7 +52,9 @@ export function SongMixScreen({ id }: { id: string }) {
         contentContainerStyle={styles.list}
         ListHeaderComponent={
           <View style={[styles.hero, { paddingTop: topInset + layout.heroGap }]}>
-            <MixTile id={id} title={title} size={160} />
+            <View style={styles.art}>
+              <MixTile id={id} title={title} size={220} />
+            </View>
             <Text style={styles.title} accessibilityRole="header" numberOfLines={2}>{title}</Text>
             <Text style={styles.meta}>{`${subtitle} • ${songCount(tracks.length)}`}</Text>
             {timed ? (
@@ -66,7 +68,7 @@ export function SongMixScreen({ id }: { id: string }) {
         }
         renderItem={({ item, index }: { item: Track; index: number }) => <TrackRow track={item} detail={details.get(item.id)} showDuration={!details.size} onPress={() => playSong(tracks, index, { source, sourceName: name })} />}
       />
-      <Header title={title} scrollY={scrollY} back threshold={200} />
+      <Header title={title} scrollY={scrollY} back threshold={240} />
     </Screen>
   );
 }
@@ -74,7 +76,8 @@ export function SongMixScreen({ id }: { id: string }) {
 const styles = StyleSheet.create((theme) => ({
   list: { paddingBottom: theme.spacing.xl },
   hero: { paddingHorizontal: theme.spacing.lg, gap: theme.spacing.xs, paddingBottom: theme.spacing.sm },
+  art: { alignSelf: 'center' },
   title: { color: theme.colors.text, ...theme.typography.display, marginTop: theme.spacing.md },
   meta: { color: theme.colors.textSecondary, ...theme.typography.body },
-  chips: { flexDirection: 'row', gap: theme.spacing.sm, marginTop: theme.spacing.md },
+  chips: { flexDirection: 'row', flexWrap: 'wrap', gap: theme.spacing.sm, marginTop: theme.spacing.md },
 }));

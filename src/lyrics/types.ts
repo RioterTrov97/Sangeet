@@ -18,6 +18,10 @@ export type Lyrics = {
   durationSec?: number;
 };
 
+/** `none`: every source answered and has no lyrics. `failed`: nothing found, but a source could not be asked (offline, timeout, error). */
+export type LyricsLookup = { status: 'ready'; lyrics: Lyrics } | { status: 'none' | 'failed'; lyrics: null };
+export type LyricsStatus = 'loading' | LyricsLookup['status'];
+
 export type ProviderId = 'lrclib' | 'lrcred' | 'netease' | 'ytmusic';
 
 export type LyricsProvider = {

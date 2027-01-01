@@ -47,7 +47,7 @@ export const videoKindOf = (tier: WireVideoTier | undefined): WireVideoKind | un
 /** `none`: no video is on screen (none exists, or the TV is showing music). */
 export type WireVideoState = 'none' | 'loading' | 'playing' | 'failed';
 /** The TV's lyrics for the current song. `offsetMs` is the user's own sync offset (positive = lyrics earlier) in song time; `hidden`: synced lyrics withheld for this video. */
-export type WireLyrics = { kind: 'synced' | 'plain' | 'none' | 'loading'; offsetMs: number; uncertain: boolean; hidden: boolean };
+export type WireLyrics = { kind: 'synced' | 'plain' | 'none' | 'loading'; offsetMs: number; uncertain: boolean; hidden: boolean; /** With kind 'none': they could not be looked up. */ failed?: boolean };
 /** The saved quality settings (ids as in Settings: `max`, `1080`, `high`...). */
 export type WireQuality = { video?: string; audio?: string };
 

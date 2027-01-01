@@ -38,7 +38,7 @@ no analytics and no tracking.
   <tr>
     <td><b>Phone &rarr; TV remote</b><br>iPhone or Android finds the TV on your network, plays on it and mirrors its state.</td>
     <td><b>In the car</b><br>CarPlay and Android Auto: browse your library and search by voice.</td>
-    <td><b>Voice</b><br>"Play &hellip; on Sangeet" with Siri or Google Assistant, plus in-app voice search.</td>
+    <td><b>Voice</b><br>"Play &hellip; on Sangeet" with Siri or Google Assistant, plus in-app voice search. On iPhone, the Shortcuts app has Resume Sangeet, Play Song and Shuffle Liked Songs, for example to start music when CarPlay connects.</td>
   </tr>
   <tr>
     <td><b>Your library</b><br>Likes, playlists and followed artists, optionally synced with YouTube Music.</td>
@@ -60,7 +60,7 @@ no analytics and no tracking.
 
 | App | Status | Notes |
 | --- | --- | --- |
-| **CarPlay** | Included, set up yourself | Home, Library, Recents and Downloads in the car; keyboard search (iOS 27 or later, when the car allows the keyboard) and search through Siri. Shipping it needs the CarPlay audio entitlement from Apple for your bundle ID, enabled on your App ID; release builds include it unless `SANGEET_CARPLAY=0`. Simulator builds include it too, but Xcode 27's Device Hub opens CarPlay (Device > CarPlay Simulator) only for an iPhone connected by USB, not for a simulator. |
+| **CarPlay** | Included, set up yourself | Home, Search, Library and Downloads in the car (Recents opens from Home); keyboard search (iOS 27 or later, when the car allows the keyboard; earlier versions have a Recents tab instead) and search through Siri. Shipping it needs the CarPlay audio entitlement from Apple for your bundle ID, enabled on your App ID; release builds include it unless `SANGEET_CARPLAY=0`. Simulator builds include it too, but Xcode 27's Device Hub opens CarPlay (Device > CarPlay Simulator) only for an iPhone connected by USB, not for a simulator. |
 | **Android Auto** | Included | Home, Library, Recents, Downloads and recent searches in the car, with search by voice (keyboard when parked) and "Hey Google, play &hellip; on Sangeet". Build switch `SANGEET_ANDROID_AUTO` (default on). Covered by unit tests; not yet tested on a head unit. |
 
 ### TV

@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
 import { useLyrics, useLyricsSync, useLyricsTiming } from '../lyrics/useLyrics';
@@ -16,7 +16,7 @@ import { tap } from './haptic';
 export function LyricsScreen() {
   const { track, isPlaying } = useNowPlaying();
   const { position, duration } = useProgress();
-  const { status, lyrics } = useLyrics(track);
+  const { status, lyrics, retry } = useLyrics(track);
   const timing = useLyricsTiming(track);
   const sync = useLyricsSync(track);
   const offset = timing.offsetMs;
@@ -35,6 +35,11 @@ export function LyricsScreen() {
       </View>
       {status === 'loading' ? <Text style={styles.msg}>Looking for lyrics...</Text> : null}
       {status === 'none' || (status === 'ready' && !lyrics) ? <Text style={styles.msg}>No lyrics found for this song.</Text> : null}
+      {status === 'failed' ? (
+        <Pressable onPress={() => (tap(), retry())} accessibilityRole="button">
+          <Text style={styles.msg}>{"Couldn't check for lyrics. Tap to try again."}</Text>
+        </Pressable>
+      ) : null}
       {lyrics?.synced?.length ? <LyricsView lines={lyrics.synced} offsetMs={offset} sync={sync} /> : null}
       {lyrics && !lyrics.synced?.length && lyrics.plain ? <PlainLyrics text={lyrics.plain} fontSize={22} trackId={track?.id} /> : null}
       <View style={styles.footer}>

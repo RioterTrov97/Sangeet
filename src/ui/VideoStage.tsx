@@ -1,6 +1,5 @@
 import { Image } from 'expo-image';
 import { VideoView } from 'expo-video';
-import { router } from 'expo-router';
 import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -9,6 +8,7 @@ import { useVideoStore } from '../video/controller';
 import { pickArtwork } from '../youtube/mappers/common';
 import { IconButton } from './Controls';
 import { useVideoFullscreen } from './VideoFullscreen';
+import { go } from './nav';
 
 /**
  * 16:9 video in place of the artwork. The expand button opens our own full-screen view (route `/video`) over the player:
@@ -31,7 +31,7 @@ export function VideoStage({ width }: { width: number }) {
         </View>
       ) : null}
       <View style={styles.fs}>
-        <IconButton name="arrow.up.left.and.arrow.down.right" size={18} color="#fff" label="Full screen video" onPress={() => router.push('/video')} />
+        <IconButton name="arrow.up.left.and.arrow.down.right" size={18} color="#fff" label="Full screen video" onPress={() => go('/video')} />
       </View>
     </View>
   );

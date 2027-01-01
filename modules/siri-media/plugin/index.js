@@ -23,24 +23,29 @@ extension AppDelegate {
     guard let factory = reactNativeFactory, factory.rootViewFactory.responds(to: NSSelectorFromString("reactHost")),
       factory.rootViewFactory.value(forKey: "reactHost") == nil
     else { return }
-    factory.rootViewFactory.initializeReactHost(
-      launchOptions: nil, bundleConfiguration: factory.bundleConfiguration,
-      devMenuConfiguration: factory.devMenuConfiguration ?? RCTDevMenuConfiguration.default())
+    // Called through the Objective-C runtime: release builds have no dev menu configuration, and Swift crashes on that nil.
+    let selector = NSSelectorFromString("initializeReactHostWithLaunchOptions:bundleConfiguration:devMenuConfiguration:")
+    guard factory.rootViewFactory.responds(to: selector) else { return }
+    typealias Initialize = @convention(c) (AnyObject, Selector, NSDictionary?, AnyObject?, AnyObject?) -> Void
+    unsafeBitCast(factory.rootViewFactory.method(for: selector), to: Initialize.self)(
+      factory.rootViewFactory, selector, nil, factory.bundleConfiguration, factory.devMenuConfiguration)
   }
 }
 `;
 
+/** Shortcuts actions (every build) and Siri's iOS 27 audio search (only with the entitlement). */
+const SHORTCUTS_FILE = 'SangeetShortcuts.swift';
 const INTENTS_FILE = 'SangeetAudioIntents.swift';
 
-function withAudioIntents(config) {
+function withAppSource(config, file) {
   config = withDangerousMod(config, ['ios', (c) => {
     const dir = path.join(c.modRequest.platformProjectRoot, c.modRequest.projectName);
-    fs.copyFileSync(path.join(__dirname, INTENTS_FILE), path.join(dir, INTENTS_FILE));
+    fs.copyFileSync(path.join(__dirname, file), path.join(dir, file));
     return c;
   }]);
   return withXcodeProject(config, (c) => {
-    const filepath = `${c.modRequest.projectName}/${INTENTS_FILE}`;
-    if (!c.modResults.hasFile(filepath) && !c.modResults.hasFile(INTENTS_FILE)) {
+    const filepath = `${c.modRequest.projectName}/${file}`;
+    if (!c.modResults.hasFile(filepath) && !c.modResults.hasFile(file)) {
       IOSConfig.XcodeUtils.addBuildSourceFileToGroup({ filepath, groupName: c.modRequest.projectName, project: c.modResults });
     }
     return c;
@@ -52,8 +57,9 @@ function withAudioIntents(config) {
  *  - Info.plist: NSSiriUsageDescription, INIntentsSupported = [INPlayMediaIntent]
  *  - entitlement com.apple.developer.siri (skipped with SANGEET_SIRI=0 or SANGEET_FREE_TEAM=1: a free Personal Team cannot sign it)
  *  - AppDelegate: application(_:handle:completionHandler:)
- *  - SangeetAudioIntents.swift in the app target (with the entitlement): Siri audio search on iOS 27. App Intents are only
- *    found in the app target itself, so this file cannot live in the pod.
+ *  - SangeetShortcuts.swift in the app target: the actions in the Shortcuts app
+ *  - SangeetAudioIntents.swift in the app target (with the entitlement): Siri audio search on iOS 27
+ *    App Intents are only found in the app target itself, so these files cannot live in the pod.
  */
 module.exports = function withSiriMedia(config) {
   const entitlement = process.env.SANGEET_SIRI !== '0' && process.env.SANGEET_FREE_TEAM !== '1';
@@ -76,6 +82,7 @@ module.exports = function withSiriMedia(config) {
     c.modResults.contents = `${c.modResults.contents.split(MARK)[0].trimEnd()}\n${SNIPPET}`;
     return c;
   });
-  if (entitlement) config = withAudioIntents(config);
+  config = withAppSource(config, SHORTCUTS_FILE);
+  if (entitlement) config = withAppSource(config, INTENTS_FILE);
   return config;
 };

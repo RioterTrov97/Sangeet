@@ -7,6 +7,7 @@ import { playMusicLink } from '../link/playLink';
 import { parseShared } from '../link/shared';
 import { log, logWarn } from '../util/log';
 import { showNotice } from '../util/notice';
+import { openPlayer } from './nav';
 import { openSpotifyImportFor } from './SpotifyImport';
 
 const isWebLink = (url: string) => /^https?:\/\//i.test(url);
@@ -21,7 +22,7 @@ export function openSharedText(text: string): void {
   if (link.kind === 'artist') return void router.push({ pathname: '/artist/[id]', params: { id: link.id } });
   showNotice('Starting playback from YouTube Music…');
   playMusicLink(link)
-    .then(() => router.push('/player'))
+    .then(openPlayer)
     .catch((e) => {
       logWarn('link', 'could not play shared link', e instanceof Error ? e.message : e);
       showNotice("Couldn't play that link");

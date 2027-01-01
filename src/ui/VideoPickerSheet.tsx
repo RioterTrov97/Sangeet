@@ -4,8 +4,8 @@ import { ActivityIndicator, Pressable, Text, View } from 'react-native';
 import { StyleSheet, useUnistyles } from 'react-native-unistyles';
 
 import { chooseTvVideo, useRemote } from '../remote/phone';
-import { watchVideo } from '../video/controller';
-import { useVideoPicker, videoThumb, type PickerRow } from '../video/picker';
+import { pickVideo } from '../video/controller';
+import { useSuggestions, useVideoPicker, videoThumb, withSuggestions, type PickerRow } from '../video/picker';
 import type { Track } from '../youtube/models';
 import { tap } from './haptic';
 import { openCustomSheet } from './sheet';
@@ -13,9 +13,12 @@ import { openCustomSheet } from './sheet';
 /** "Choose video": the best few candidates for the song with preview, channel, length, views and what kind of video each is. */
 export const openVideoPicker = (track: Track) => openCustomSheet((close) => <PickerBody track={track} close={close} />, { title: 'Choose video' });
 
+const NO_SUGGESTIONS: [] = [];
+
 function PickerBody({ track, close }: { track: Track; close: () => void }) {
   const { theme } = useUnistyles();
   const local = useVideoPicker(track);
+  const sugg = useSuggestions(track.id) ?? NO_SUGGESTIONS;
   // Controlling a TV: the choice goes to the TV, which is the authority and shows it; the list is the phone's own lookup.
   const tvOn = useRemote((r) => r.status !== 'off');
   const tvVideoId = useRemote((r) => r.tvInfo?.videoId);
@@ -29,7 +32,7 @@ function PickerBody({ track, close }: { track: Track; close: () => void }) {
         noVideo: () => chooseTvVideo(track.id, 'none'),
         reset: () => chooseTvVideo(track.id, null),
       }
-    : local;
+    : { ...local, rows: withSuggestions(local.rows, sugg, local.current) };
   const done = (fn: () => void) => () => {
     tap();
     fn();
@@ -43,7 +46,7 @@ function PickerBody({ track, close }: { track: Track; close: () => void }) {
           <Text style={styles.note}>Looking for videos...</Text>
         </View>
       ) : p.rows.length ? (
-        p.rows.map((r) => <Row key={r.id} r={r} onPress={done(() => (p.choose(r.id), tvOn ? undefined : void watchVideo(track)))} />)
+        p.rows.map((r) => <Row key={r.id} r={r} onPress={done(() => (tvOn ? p.choose(r.id) : void pickVideo(track, r.id)))} />)
       ) : (
         <Text style={styles.note}>No matching video found for this song.</Text>
       )}

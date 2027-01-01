@@ -3,7 +3,6 @@ import { LayoutAnimation, Pressable, Text, useWindowDimensions, View } from 'rea
 import { StyleSheet } from 'react-native-unistyles';
 
 import { moodLook, songArtists, type MoodBlock } from '../../home/discover';
-import { playTracks } from '../../player';
 import type { Mood } from '../../youtube/api';
 import type { MusicItem, Shelf as ShelfModel, Track } from '../../youtube/models';
 import { useMoodSongs } from '../../youtube/queries';
@@ -46,7 +45,7 @@ const NONE: Track[] = [];
 /** The mood's name on its colour, with Play and Shuffle for its songs. */
 function MoodHero({ mood, color, songs, loading, source }: { mood: Mood; color: string; songs: Track[]; loading: boolean; source: string }) {
   const opts = { source, sourceName: `${mood.title} songs` };
-  const play = (shuffle: boolean) => songs.length && void playTracks(songs, 0, { ...opts, shuffle });
+  const play = (shuffle: boolean) => playSong(songs, 0, { ...opts, shuffle });
   return (
     <View style={[styles.hero, { backgroundColor: color }]}>
       <MoodShapes title={mood.title} color={color} />

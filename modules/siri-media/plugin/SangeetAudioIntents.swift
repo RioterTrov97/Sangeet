@@ -1,20 +1,10 @@
 // Copied into the app target by modules/siri-media/plugin (edit it there, not in ios/).
 import AppIntents
 import MediaIntents
-import UIKit
-internal import SiriMedia
 
 /// Siri on iOS 27 searches music apps through App Intents: it asks `SangeetSongQuery` for songs, then runs
 /// `SangeetPlayAudioIntent` with the one it picked. Both go to the same JS search and play code as `INPlayMediaIntent`
-/// (src/siri/requests.ts), which still serves older iOS versions.
-private enum SangeetBridge {
-  static func ask(_ kind: String, _ body: [String: Any], timeout: TimeInterval) async -> Data? {
-    await MainActor.run { (UIApplication.shared.delegate as? AppDelegate)?.startReactIfNeeded() }
-    guard let data = try? JSONSerialization.data(withJSONObject: body), let json = String(data: data, encoding: .utf8) else { return nil }
-    return await SiriIntentBridge.shared.request(kind, payload: json, timeout: timeout)?.data(using: .utf8)
-  }
-}
-
+/// (src/siri/requests.ts), which still serves older iOS versions. `SangeetBridge` is in SangeetShortcuts.swift.
 private struct SangeetSong: Codable {
   let id: String
   let title: String

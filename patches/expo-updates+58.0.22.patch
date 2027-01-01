@@ -1,0 +1,15 @@
+diff --git a/node_modules/expo-updates/ios/EXUpdates/ReactDelegateHandler/ExpoUpdatesReactDelegateHandler.swift b/node_modules/expo-updates/ios/EXUpdates/ReactDelegateHandler/ExpoUpdatesReactDelegateHandler.swift
+index 9445715..c5d4e7d 100644
+--- a/node_modules/expo-updates/ios/EXUpdates/ReactDelegateHandler/ExpoUpdatesReactDelegateHandler.swift
++++ b/node_modules/expo-updates/ios/EXUpdates/ReactDelegateHandler/ExpoUpdatesReactDelegateHandler.swift
+@@ -77,7 +77,9 @@ public final class ExpoUpdatesReactDelegateHandler: ExpoReactDelegateHandler, Ap
+   }
+ 
+   public override func bundleURL(reactDelegate: ExpoReactDelegate) -> URL? {
+-    AppController.sharedInstance.launchAssetUrl()
++    // CarPlay and Siri start React Native with no phone UI, before createReactRootView has set the controller up.
++    AppController.initializeWithoutStarting()
++    return AppController.sharedInstance.launchAssetUrl()
+   }
+ 
+   // MARK: AppControllerDelegate implementations

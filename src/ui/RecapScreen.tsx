@@ -1,14 +1,12 @@
-import { useState } from 'react';
 import { Pressable, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { logWarn } from '../util/log';
-import { playTracks } from '../player';
 import { getRecapTracks } from '../youtube/api';
 import type { Shelf as ShelfModel } from '../youtube/models';
 import { useRecap } from '../youtube/queries';
 import { Header, Screen, useScreenTop } from './Layout';
 import { Icon } from './Icon';
+import { openPlaying } from './opening';
 import { AnimatedFlashList, useScrollY } from './scroll';
 import { Shelf } from './Shelf';
 import { EmptyState, ErrorState, Skeleton } from './States';
@@ -18,25 +16,14 @@ export function RecapScreen() {
   const { data, isLoading, isError, refetch } = useRecap();
   const { scrollY, onScroll } = useScrollY();
   const topInset = useScreenTop('header');
-  const [busy, setBusy] = useState(false);
-  const play = async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const tracks = await getRecapTracks();
-      if (tracks.length) await playTracks(tracks, 0, { source: 'recap' });
-    } catch (e) {
-      logWarn('recap', 'play failed', e instanceof Error ? e.message : e);
-    } finally {
-      setBusy(false);
-    }
-  };
+  const play = () =>
+    openPlaying({ title: 'Your Recap', subtitle: 'Loading…', art: [] }, async () => ({ tracks: await getRecapTracks(), opts: { source: 'recap' } }));
   const head = data ? (
     <View style={styles.head}>
       {data.subtitle ? <Text style={styles.sub}>{data.subtitle}</Text> : null}
-      <Pressable onPress={() => void play()} style={styles.play} accessibilityRole="button" accessibilityLabel="Play your Recap">
+      <Pressable onPress={play} style={styles.play} accessibilityRole="button" accessibilityLabel="Play your Recap">
         <Icon name="play.fill" size={16} tintColor="#000" />
-        <Text style={styles.playText}>{busy ? 'Loading…' : 'Play your Recap'}</Text>
+        <Text style={styles.playText}>Play your Recap</Text>
       </Pressable>
     </View>
   ) : null;

@@ -1,45 +1,41 @@
-import { router } from 'expo-router';
-import { ActivityIndicator, Pressable, Text, View } from 'react-native';
+import { Pressable, Text, View } from 'react-native';
 import { StyleSheet } from 'react-native-unistyles';
 
-import { playTracks } from '../../player';
 import type { TopArtist } from '../../home/personalize';
 import type { Playlist } from '../../youtube/models';
 import { useCharts } from '../../youtube/queries';
-import { playEntry } from '../actions';
+import { openEntryPlaying } from '../actions';
 import { Artwork } from '../Artwork';
 import { PlayButton } from '../Controls';
-import { useBusy } from '../useBusy';
+import { itemSubtitle } from '../itemText';
+import { tap } from '../haptic';
+import { go } from '../nav';
+import { openPlaying } from '../opening';
+import { Touch } from '../Touch';
 
 /** The wide cards on For you: the mix to start with one tap, the artist picker and the sign in offer. */
 
 export type Hero = { kind: 'supermix'; playlist: Playlist } | { kind: 'artist'; artist: TopArtist };
 
 /** Plays an artist's most played song and lets its radio carry on. */
-export const playArtistMix = (a: TopArtist) => playTracks([a.topTrack], 0, { source: 'home-mix', sourceName: `${a.name} Mix` });
+export const playArtistMix = (a: TopArtist) =>
+  openPlaying({ title: a.topTrack.title, subtitle: itemSubtitle(a.topTrack), art: a.topTrack.artwork, track: a.topTrack }, () => ({ tracks: [a.topTrack], opts: { source: 'home-mix', sourceName: `${a.name} Mix` } }));
 
 export function HeroCard({ hero }: { hero: Hero }) {
-  const [busy, run] = useBusy();
   const mix = hero.kind === 'supermix';
   const title = mix ? 'Your Supermix' : `${hero.artist.name} Mix`;
-  const play = () => run(() => (mix ? playEntry(hero.playlist) : playArtistMix(hero.artist)));
+  const play = () => (tap(), mix ? openEntryPlaying(hero.playlist, title, 'Loading your mix…') : playArtistMix(hero.artist));
   return (
-    <View style={[styles.card, styles.hero, mix ? styles.violet : styles.amber]}>
+    <Touch style={[styles.card, styles.hero, mix ? styles.violet : styles.amber]} onPress={play} accessible={false}>
       <View style={[styles.disc, styles.discOuter]} pointerEvents="none" />
       <View style={[styles.disc, styles.discInner]} pointerEvents="none" />
-      <Pressable style={({ pressed }) => [styles.heroText, pressed && styles.pressed]} onPress={play} accessible={false}>
+      <View style={styles.heroText}>
         <Text style={styles.heroSub} numberOfLines={1}>{mix ? 'Made by YouTube Music' : 'Your most played artist'}</Text>
         <Text style={styles.heroTitle} numberOfLines={1}>{title}</Text>
-        <Text style={styles.heroSub} numberOfLines={1}>{busy ? 'Loading your mix…' : mix ? 'Endless songs picked for you' : `${hero.artist.name} and songs like it`}</Text>
-      </Pressable>
-      {busy ? (
-        <View style={styles.heroBusy} accessibilityLabel={`Loading ${title}`}>
-          <ActivityIndicator color="#000" />
-        </View>
-      ) : (
-        <PlayButton label={`Play ${title}`} onPress={play} />
-      )}
-    </View>
+        <Text style={styles.heroSub} numberOfLines={1}>{mix ? 'Endless songs picked for you' : `${hero.artist.name} and songs like it`}</Text>
+      </View>
+      <PlayButton label={`Play ${title}`} onPress={play} />
+    </Touch>
   );
 }
 
@@ -70,7 +66,7 @@ export function PickArtistsCard() {
       <Text style={styles.heroTitle}>Pick artists you like</Text>
       <Text style={[styles.heroSub, styles.lead]}>Fill Home with their music, no account needed.</Text>
       <View style={styles.buttons}>
-        <Button label="Choose artists" onPress={() => router.push('/pick-artists' as never)} />
+        <Button label="Choose artists" onPress={() => go('/pick-artists' as never)} />
       </View>
     </View>
   );
@@ -82,7 +78,7 @@ export function SignInCard({ onDismiss }: { onDismiss: () => void }) {
       <Text style={styles.signTitle}>Already use YouTube Music?</Text>
       <Text style={[styles.signBody, styles.lead]}>Sign in to see your playlists and mixes here.</Text>
       <View style={styles.buttons}>
-        <Button label="Sign in" onPress={() => router.push('/signin')} />
+        <Button label="Sign in" onPress={() => go('/signin')} />
         <Button label="Not now" quiet onPress={onDismiss} />
       </View>
     </View>
@@ -102,7 +98,6 @@ const styles = StyleSheet.create((theme) => ({
   heroText: { flex: 1 },
   heroTitle: { color: theme.colors.text, ...theme.typography.title, marginVertical: 2 },
   heroSub: { color: 'rgba(255,255,255,0.86)', ...theme.typography.body },
-  heroBusy: { width: 56, height: 56, borderRadius: 28, backgroundColor: theme.colors.accent, alignItems: 'center', justifyContent: 'center' },
   faces: { flexDirection: 'row', marginBottom: theme.spacing.lg },
   face: { borderRadius: theme.radii.full, borderWidth: 2, borderColor: '#17402F' },
   faceNext: { marginLeft: -12 },

@@ -1,6 +1,6 @@
 import { LinearGradient } from 'expo-linear-gradient';
 import type { ReactNode } from 'react';
-import { View, type StyleProp, type ViewStyle } from 'react-native';
+import { Platform, View, type StyleProp, type ViewStyle } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { StyleSheet } from 'react-native-unistyles';
 
@@ -29,11 +29,11 @@ export function Screen({ children, top = 'safe', mini, style, glow = top === 'sa
   );
 }
 
-/** Modal presented from the player/sign-in: a card sheet starts below the status bar, so only a small gap is added. */
+/** Modal presented from the player/sign-in: a card sheet starts below the status bar, so only a small gap is added. Android shows it edge to edge, where the status bar takes the taps. */
 export function SheetScreen({ children, fullScreen = false, style }: { children: ReactNode; /** Set when the presenter shows it edge-to-edge instead of as a card sheet. */ fullScreen?: boolean; style?: StyleProp<ViewStyle> }) {
   const { top: safe, bottom } = useSafeAreaInsets();
   return (
-    <View style={[styles.screen, { paddingTop: sheetTopInset(fullScreen, safe), paddingBottom: bottom }, style]}>{children}</View>
+    <View style={[styles.screen, { paddingTop: sheetTopInset(fullScreen || Platform.OS === 'android', safe), paddingBottom: bottom }, style]}>{children}</View>
   );
 }
 

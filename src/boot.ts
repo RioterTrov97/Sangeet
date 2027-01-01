@@ -14,6 +14,7 @@ import { setLyricsSidecar } from './lyrics';
 import { startLyricsPrefetch } from './lyrics/prefetch';
 import { localLrcText, startLocalSongs } from './local';
 import { startSiri } from './siri';
+import { startWidgets } from './widgets';
 import { startPaletteSync } from './ui/palette/store';
 import { startVideoController } from './video/controller';
 import { startNowPlayingButtons } from './player/nowPlayingButtons';
@@ -66,6 +67,7 @@ if (Platform.OS === 'ios' || (Platform.OS === 'android' && !Platform.isTV)) star
 ensurePlayerReady()
   .then(() => (Platform.isTV ? restoreQueue() : restoreAtLaunch()))
   .then((restored) => log('boot', `player ready, queue restored=${restored}`))
+  .then(startWidgets) // after the restore, so the widget keeps the last song instead of flashing empty
   .catch((e) => logWarn('boot', 'player setup failed', e));
 
 // TV links. YouTube Music links (`sangeet://open?url=<music.youtube.com link>`, sent by the TV launcher) play the song,

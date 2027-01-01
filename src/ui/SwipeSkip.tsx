@@ -14,7 +14,7 @@ import { lockAxis, swipeOutcome, type SwipeAxis } from './miniSwipe';
  * The axis is locked by the first movement, so the two never fire together. The child follows the finger, fading,
  * and springs back unless the gesture counts.
  */
-export function SwipeSkip({ children, style, onClose, sideways = 'skip' }: { children: ReactNode; style?: StyleProp<ViewStyle>; onClose?: () => void; sideways?: 'skip' | 'close' }) {
+export function SwipeSkip({ children, style, onClose, sideways = 'skip', scrolls = false }: { children: ReactNode; style?: StyleProp<ViewStyle>; onClose?: () => void; sideways?: 'skip' | 'close'; /** The child scrolls and has rows to tap: only a clearly sideways swipe counts. */ scrolls?: boolean }) {
   const x = useSharedValue(0);
   const y = useSharedValue(0);
   const axis = useSharedValue<SwipeAxis | 0>(0);
@@ -23,8 +23,8 @@ export function SwipeSkip({ children, style, onClose, sideways = 'skip' }: { chi
     void (dir === 'next' ? skipNext() : skipPrevious());
   };
   const close = () => onClose?.();
-  const base = Gesture.Pan().activeOffsetX([-10, 10]);
-  const pan = (onClose ? base.activeOffsetY([-10, 10]) : base.failOffsetY([-24, 24]))
+  const base = Gesture.Pan().activeOffsetX(scrolls ? [-28, 28] : [-10, 10]);
+  const pan = (onClose ? base.activeOffsetY([-10, 10]) : base.failOffsetY(scrolls ? [-10, 10] : [-24, 24]))
     .onBegin(() => {
       axis.value = 0;
     })

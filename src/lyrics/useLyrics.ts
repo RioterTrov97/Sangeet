@@ -1,37 +1,44 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 
+import { onBackOnline } from '../downloads/net';
 import { usePlayerStore } from '../player/store';
 import { setTvLyricsOffset, useRemote } from '../remote/phone';
 import { useVideoStore } from '../video/controller';
 import { lyricsStretchFor, stretchLines } from '../video/timeline';
 import { useVideoShift } from '../video/useVideoShift';
 import type { Track } from '../youtube/models';
-import { getLyrics } from './index';
+import { lookupLyrics } from './index';
 import { setLyricsOffset, useLyricsOffsets } from './settings';
 import type { LyricsSync } from './syncAdjust';
-import type { Lyrics } from './types';
+import type { Lyrics, LyricsStatus } from './types';
 
-export type LyricsState = { status: 'loading' | 'ready' | 'none'; lyrics: Lyrics | null; /** The video is another cut: the synced lyrics were stretched over its length (shown as "May be out of sync"). */ stretched?: boolean };
+export type LyricsState = { status: LyricsStatus; lyrics: Lyrics | null; /** The video is another cut: the synced lyrics were stretched over its length (shown as "May be out of sync"). */ stretched?: boolean; /** Looks them up again (after `failed`). */ retry: () => void };
 
 /**
  * The song's lyrics. They are timed to the song and are the same in song and video mode: video mode shifts their clock
  * (see useLyricsTiming), it never turns synced lyrics into plain ones.
  */
 export function useLyrics(track: Track | undefined): LyricsState {
-  const [state, setState] = useState<LyricsState & { id?: string }>({ status: 'loading', lyrics: null });
+  const [state, setState] = useState<{ status: LyricsStatus; lyrics: Lyrics | null; id?: string }>({ status: 'loading', lyrics: null });
+  const [tries, setTries] = useState(0);
   const id = track?.id;
   useEffect(() => {
     if (!track) return;
     let live = true;
-    getLyrics(track)
-      .then((lyrics) => live && setState({ status: lyrics ? 'ready' : 'none', lyrics, id }))
-      .catch(() => live && setState({ status: 'none', lyrics: null, id }));
+    void lookupLyrics(track).then((r) => live && setState({ ...r, id }));
     return () => {
       live = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id]);
+  }, [id, tries]);
+  const retry = useCallback(() => {
+    setState({ status: 'loading', lyrics: null });
+    setTries((n) => n + 1);
+  }, []);
   const cur = state.id === id || !track ? state : { status: 'loading' as const, lyrics: null };
+  // Once for each time the connection comes back, however often that lookup fails.
+  const failed = cur.status === 'failed';
+  useEffect(() => (failed ? onBackOnline(retry) : undefined), [failed, retry]);
   const shift = useVideoShift(track);
   const inVideo = useVideoStore((s) => s.mode === 'video');
   const videoSec = usePlayerStore((s) => s.duration);
@@ -39,9 +46,9 @@ export function useLyrics(track: Track | undefined): LyricsState {
   const tv = useTvLyrics();
   const stretch = tv || !inVideo || !cur.lyrics?.synced?.length ? undefined : lyricsStretchFor(shift !== undefined, track?.durationSec, videoSec);
   return useMemo(() => {
-    if (!stretch || !cur.lyrics?.synced) return { status: cur.status, lyrics: cur.lyrics };
-    return { status: cur.status, lyrics: { ...cur.lyrics, synced: stretchLines(cur.lyrics.synced, stretch) }, stretched: true };
-  }, [cur.status, cur.lyrics, stretch]);
+    if (!stretch || !cur.lyrics?.synced) return { status: cur.status, lyrics: cur.lyrics, retry };
+    return { status: cur.status, lyrics: { ...cur.lyrics, synced: stretchLines(cur.lyrics.synced, stretch) }, stretched: true, retry };
+  }, [cur.status, cur.lyrics, stretch, retry]);
 }
 
 /** User sync offset for the track in ms (positive = lyrics earlier). */
